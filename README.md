@@ -3,109 +3,82 @@
 [![Build Arnis Android APK](https://github.com/lunzhixian/arnis-android/actions/workflows/build-arnis-android.yml/badge.svg)](https://github.com/lunzhixian/arnis-android/actions/workflows/build-arnis-android.yml)
 [![Build Arnis Linux Desktop](https://github.com/lunzhixian/arnis-android/actions/workflows/build-arnis-linux.yml/badge.svg)](https://github.com/lunzhixian/arnis-android/actions/workflows/build-arnis-linux.yml)
 
-> 在 Minecraft 中生成真实世界城市 🌍 —— **Arnis** 的 Android / Linux 自动化构建仓库。
+> 在 Minecraft 中生成真实世界城市 🌍 —— **Arnis**（[`louis-e/arnis`](https://github.com/louis-e/arnis)，Apache-2.0）的 Android 移植构建。
 
-**Arnis**（[`louis-e/arnis`](https://github.com/louis-e/arnis)，Apache 2.0，17k+ ⭐）是一款基于 Rust + Tauri 2 的开源工具，可从 OpenStreetMap（Overpass）、Overture Maps、真实高程数据等来源高精度复刻全球任意地点的真实世界，生成 Java Anvil / Bedrock `.mcworld` / Luanti 三种格式的世界存档。
+本仓库不含 Arnis 源码，只放两样东西：**构建工作流** 和 **Android 适配补丁**。每次构建从上游拉源码（默认 `v3.5.0`），打补丁，用 GitHub Actions 编 APK。
 
-本仓库提供：
-
-- ✅ **Android APK 构建工作流**（`build-arnis-android.yml`）
-- ✅ **Linux 桌面版构建工作流**（`build-arnis-linux.yml`，AppImage + 二进制）
-- ✅ **Android 适配脚本**（`scripts/adapt_for_android.sh`）
-- 📦 **APK 构建产物**（见下方"下载 APK"）
+- ✅ Android APK（arm64-v8a）：`.github/workflows/build-arnis-android.yml`
+- ✅ Linux 桌面版（AppImage）：`.github/workflows/build-arnis-linux.yml`
+- 🔧 适配补丁：`scripts/android_patches.py`（模板 `scripts/templates/android_paths.rs`）
 
 ---
 
-## 📦 下载 APK
+## 下载
 
 | 方式 | 说明 |
 |------|------|
-| **GitHub Release** | 访问 [Releases](https://github.com/lunzhixian/arnis-android/releases) 下载 `arnis-android-v3.0.0.apk` |
-| **Actions Artifact** | 打开 [Actions → Build Arnis Android APK](https://github.com/lunzhixian/arnis-android/actions) 最新成功 run → Artifacts → `arnis-android-apk`（30 天内有效） |
+| **Release** | [Releases](https://github.com/lunzhixian/arnis-android/releases) 里的 `arnis-android-v3.5.0-arm64-v8a.apk` |
+| **Actions** | [Actions → Build Arnis Android APK](https://github.com/lunzhixian/arnis-android/actions) 最新成功 run 的 Artifact `arnis-android-apk`（30 天） |
 
-> ⚠️ 当前 APK 使用 **debug keystore 签名**，安装时需允许"未知来源"。APK 约 **62 MB**。
+APK 是 **debug keystore 签名**，安装需允许“未知来源”。仅 arm64-v8a，Android 8.0+。
 
-### 安装要求
+## 构建
 
-- Android 8.0（API 26）及以上
-- 建议 **8GB+ 内存**、预留 **5GB+ 存储空间**（真实世界生成非常吃资源）
-- 联网下载 OSM / Overture / 高程数据
+Actions → **Build Arnis Android APK** → Run workflow：
 
----
+| 输入 | 默认 | 说明 |
+|------|------|------|
+| `upstream_ref` | `v3.5.0` | 上游 tag / 分支 / commit |
+| `publish_release` | `false` | 构建完是否发 Release |
+| `release_tag` | 空 | 留空用 `arnis-android-v<版本>` |
 
-## 🚀 构建方法
+流程：clone 上游 → 装 JDK 17 / Rust + `aarch64-linux-android` / NDK 29.0.13846066 / build-tools 36 → `cargo install tauri-cli =2.11.2` → 打补丁 → `tauri android init` → 编 APK → 校验 APK 内容 → debug 签名 → 上传。
 
-### Android APK
+## Android 适配（`scripts/android_patches.py`）
 
-1. 打开 [Actions](https://github.com/lunzhixian/arnis-android/actions) → **Build Arnis Android APK** → **Run workflow**
-2. 可选参数：
-   - `publish_release`：`true` 时自动发布到 GitHub Release（需先创建 tag 或使用默认 tag）
-   - `release_tag`：Release 标签名
-3. 等待约 20~30 分钟（有 cargo 缓存），产物自动上传为 artifact
+每个补丁都带精确锚点并断言命中次数：上游一改代码，构建会在“打补丁”这一步直接报出是哪一段没匹配，而不是几十分钟后在一个看不懂的编译错误上失败。
 
-### Linux 桌面版
+| 问题 | 处理 |
+|------|------|
+| Tauri 移动端入口在库里 | `main.rs` → `lib.rs`（`#[cfg_attr(mobile, tauri::mobile_entry_point)]`）+ `[lib] crate-type = ["staticlib","cdylib","rlib"]`；`main.rs` 变成 `arnis::run()` 的薄壳 |
+| Android 由 JNI 拉起、没有命令行 | 入口里 `#[cfg(target_os = "android")]` 直接 `gui::run_gui()`，绝不进 clap（缺 `--bbox` 会 `exit(2)` 秒退） |
+| `dirs` 在 Android 上全返回空（它读 `HOME`，App 进程没有） | 新增 `src/android_paths.rs`：从 `/proc/self/cmdline` 取包名、从 `/proc/self` 属主取用户号，推出 `/data/user/<u>/<pkg>/{files,cache}` 与 `/storage/emulated/<u>/Android/data/<pkg>/files` |
+| `rfd` 没有 Android 后端 | 移出 Android 依赖图；`gui_pick_save_directory` 返回明确错误，设置里的输入框就是“选择器” |
+| `trash` 没有 Android 后端 | 移出依赖图；删除 One World 改为 `remove_dir_all`（UI 本来就有确认） |
+| `mimalloc` 的 initial-exec TLS 对 `dlopen` 的 `.so` 不安全 | Android 用系统分配器，其余平台照旧 |
+| 更新检查会指向桌面版发布页 | Android 返回明确错误（前端只记日志） |
+| Discord RPC 在沙箱里连不上 | `gui_discord_available()` 返回 false，设置项隐藏 |
+| Live 模式要跑 Java 服务端 | `gui_live_start` 直接说明 Android 没有 JVM |
+| Arnis 自家 Overpass 会对某些网络 403/429 | Android 的 `overpass_urls()` 在它后面追加公共镜像（`overpass.kumi.systems`、`overpass-api.de`），失败的服务器由抓取循环自动跳过 |
+| 缓存/临时目录 | `user_cache_dir()`、Bedrock staging 在 `dirs::cache_dir()` 为空时回退到 App 自己的 cache |
+| 资源加载 | 编译期把 `frontendDist` 嵌入 `.so`，另外把同一份文件复制进 `assets/` 作第二条路 |
+| 没有 logcat 也能查 | 启动步骤和 panic 写进 `arnis-boot.log` |
 
-1. 打开 [Actions](https://github.com/lunzhixian/arnis-android/actions) → **Build Arnis Linux Desktop** → **Run workflow**
-2. 成功后自动产出：AppImage + 可执行二进制 + tar.gz + SHA256 校验和
-3. 该工作流成功后会**自动串联触发** Android 构建（避免并行占用配额）
+## 文件都在哪
 
----
+| 内容 | 路径 |
+|------|------|
+| Java 存档 | `/storage/emulated/0/Android/data/com.louisdev.arnis/files/java-saves` |
+| Bedrock `.mcworld` | `…/files/bedrock` |
+| Luanti / Hytale | `…/files/luanti`、`…/files/hytale` |
+| 缓存 | `/data/user/0/com.louisdev.arnis/cache`（系统可清） |
+| 启动日志 | `…/files/arnis-boot.log` |
 
-## 🛠 工作原理
+`…/files` 就是 `Android/data/com.louisdev.arnis/files`。这些目录不需要任何权限，数据线或支持 `Android/data` 的文件管理器都能看到。
 
-```
-./
-├── .github/workflows/
-│   ├── build-arnis-android.yml   # Android APK：clone 源码 → 适配 → cargo tauri android build → 签名 → 上传
-│   └── build-arnis-linux.yml     # Linux 桌面：clone 源码 → WebKitGTK → cargo tauri build (AppImage)
-├── scripts/
-│   └── adapt_for_android.sh      # Android 适配脚本（核心，见下）
-└── releases/                     # 构建产物（APK）
-```
+## 已知限制
 
-### Android 适配要点（`scripts/adapt_for_android.sh`）
+- **Java 存档手机上的 Minecraft 打不开**：Android 版 Minecraft 是 Bedrock。Java 存档只能当作“导出格式”，生成后自己拷到电脑。
+- **Live 模式不可用**：需要 Java 运行时，Android 没有。
+- **不能弹文件夹选择器**：设置里直接填路径（默认值已经是可写目录）。
+- **数据源在海外**：OSM 瓦片链会自动换源，Overpass 有镜像；Overture / 高程 / WorldCover 走 AWS 等海外服务，网络不通时生成会失败。
+- **手机性能有限**：真实世界生成很吃内存和 CPU，选区要小、别开满所有细节。
+- 只有 arm64-v8a；debug 签名。
 
-Tauri 2 在 Android 上编译有 6 个硬性要求，脚本逐一处理：
+## 改上游版本
 
-| # | 要求 | 处理 |
-|---|------|------|
-| 1 | Rust lib 入口 `lib.rs` | 创建 `src/lib.rs`，复用 `main.rs` 逻辑 |
-| 2 | `Cargo.toml` 必须含 `[lib] crate-type` | 追加 `crate-type = ["staticlib", "cdylib", "rlib"]`，否则无 `libarnis.so` |
-| 3 | 必须使用 `tauri::mobile_entry_point` 宏 | 在 `run()` 前注入 `#[cfg_attr(mobile, tauri::mobile_entry_point)]`，否则 APK 缺 runtime symbols |
-| 4 | `rfd`（原生文件对话框）在 Android 无实现 | 通过 cfg 隔离禁用 |
-| 5 | Android 进程由 JNI 拉起、**无命令行参数** | `lib.rs` 打补丁：`#[cfg(target_os = "android")]` 直接 `gui::run_gui()` 并 return，跳过 clap CLI 解析（否则 `--bbox` 缺失 → `exit(2)` → 启动即闪退） |
-| 6 | Tauri CLI 移动端**不会自动**把 `frontendDist(src/gui)` 打包进 APK | workflow 的 Copy fallback 步骤显式双路径拷贝 `src/gui` → `gen/android/app/src/main/assets/`（`assets/index.html` + `assets/src/gui/index.html` 双保险），构建后 Verify 步骤校验 APK 内确实含 `index.html` 与 `libarnis.so` |
+锚点写在 `scripts/android_patches.py` 里。上游升版本时改 `EXPECTED_VERSION` 并逐个确认锚点；有锚点不匹配时构建会在打补丁那一步打印出原文，照着改即可。
 
-> 📌 **已知坑**：
-> - Arnis 的 `tauri.conf.json` 位于仓库**根目录**（非 `src-tauri/`），因此 `cargo tauri android init` 生成的 Android 工程在 `arnis/gen/android/` 下，上传 artifact 时路径**不要**带 `src-tauri/`。
-> - `app.security.pattern` **没有 `"global"` 取值**（Tauri 2 只有 `brownfield` / `isolation`），配置错误会导致 `tauri android init` 的 schema 校验直接失败。本项目保持默认 `brownfield` 不变。
+## 许可
 
----
-
-## ❓ 常见问题
-
-**Q：APK 装不上？**
-A：当前是 debug 签名，需在设置中允许安装未知来源应用；正式发布建议配置 release keystore（在 workflow 的 Sign 步骤替换 keystore 即可）。
-
-**Q：启动闪退（已修复）？**
-A：早期 APK 曾因两个原因启动即闪退，均已修复并重新发布：
-1. **前端资源未打包**：Tauri CLI 移动端不会自动打包 `frontendDist`，APK 内无 `index.html`，WebView 加载失败 → 已由 workflow 手动拷贝前端资源进 assets；
-2. **CLI 参数解析崩溃**：Android 上无命令行参数，原程序走 clap 解析 `--bbox` 失败 `exit(2)` → 已由 `adapt_for_android.sh` 的 Android 入口补丁解决（直接启动 GUI）。
-若仍异常，请卸载旧版后重装最新 Release 包，并反馈 logcat 日志。
-
-**Q：生成世界时崩溃 / 内存不足？**
-A：真实世界生成是内存密集型任务，手机端建议缩小选区、降低建筑复杂度；官方也推荐移动端使用 [MapSmith](https://github.com/louis-e/MapSmith)（浏览器方案）。
-
-**Q：想自己改上游版本？**
-A：直接修改 `build-arnis-android.yml` 中 clone 的仓库/分支即可。
-
----
-
-## 🙏 致谢
-
-- [louis-e/arnis](https://github.com/louis-e/arnis) —— 上游项目
-- [louis-e/MapSmith](https://github.com/louis-e/MapSmith) —— 官方移动端浏览器方案
-
-## 📄 License
-
-本仓库仅包含构建配置与适配脚本，遵循上游 [Apache License 2.0](https://github.com/louis-e/arnis/blob/main/LICENSE)。
+补丁与工作流遵循上游 [Apache License 2.0](https://github.com/louis-e/arnis/blob/main/LICENSE)。

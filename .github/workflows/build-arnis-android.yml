@@ -3,8 +3,12 @@ name: Build Arnis Android APK
 on:
   workflow_dispatch:
     inputs:
+      upstream_ref:
+        description: '上游 ref（tag / 分支 / commit）'
+        required: true
+        default: 'v3.5.0'
       publish_release:
-        description: '发布到 GitHub Release (true/false)'
+        description: '发布到 GitHub Release'
         required: false
         default: 'false'
         type: choice
@@ -12,29 +16,58 @@ on:
           - 'false'
           - 'true'
       release_tag:
-        description: 'Release 标签（publish_release=true 时使用）'
+        description: 'Release 标签（留空则用 arnis-android-<版本>）'
         required: false
-        default: 'arnis-android-v3.0.0'
+        default: ''
 
 permissions:
   contents: write
 
+env:
+  # A 4-core runner with 16 GB, shared with Gradle: three rustc jobs is the
+  # point where the two fit, and is also what keeps a killed compiler (the
+  # usual out-of-memory symptom) out of the build.
+  CARGO_BUILD_JOBS: 3
+  CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+  # This APK is a debug-signed test build for a phone. Thin LTO across this
+  # dependency graph (glTF, Parquet, zstd, rusqlite, Tauri) roughly doubles the
+  # build time for a size difference nobody here will notice, so it is off, and
+  # more codegen units are traded for build time the same way.
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  # The Android plugin resolves the NDK it wants from the CLI, and these are the
+  # versions tauri-cli 2.11.2 asks for. They are installed up front, because the
+  # CLI's own install path is interactive and cannot run in CI.
+  TAURI_CLI_VERSION: '=2.11.2'
+  NDK_VERSION: '29.0.13846066'
+  SDK_PLATFORM: 'android-36'
+  BUILD_TOOLS_VERSION: '36.0.0'
+
 jobs:
-  build-android:
+  build-apk:
+    name: arm64-v8a APK
     runs-on: ubuntu-latest
-    timeout-minutes: 150
-    env:
-      CARGO_BUILD_JOBS: 2
+    timeout-minutes: 180
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Clone Arnis source (upstream)
+      - name: Clone the Arnis source
         run: |
-          git clone --depth 1 https://github.com/louis-e/arnis.git arnis
-          echo "Arnis version: $(grep '^version' arnis/Cargo.toml | head -1)"
+          set -euo pipefail
+          git clone --depth 1 --branch "${{ inputs.upstream_ref }}" \
+            https://github.com/louis-e/arnis.git arnis
+          cd arnis
+          echo "commit: $(git rev-parse --short HEAD)"
+          echo "version: $(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
 
-      - name: Install Rust toolchain + Android target
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install the Rust toolchain and the Android target
         uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable
@@ -44,105 +77,154 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: arnis
+          # A new upstream means new sources and a new Cargo.lock, so the old
+          # cache is not reused and silently compiled against the wrong tree.
+          key: ${{ inputs.upstream_ref }}
 
-      - name: Install Android NDK
+      - name: Install the Android SDK, build tools and NDK
         run: |
-          echo "y" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" "platform-tools"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?no Android SDK on this runner}}"
+          echo "SDK: $SDK"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SM" ]; then
+            SM="$(find "$SDK" -maxdepth 5 -name sdkmanager -type f | head -1)"
+          fi
+          echo "sdkmanager: $SM"
+          # The runner image pre-accepts the licences it ships with; the NDK and
+          # build tools added here need the acceptance record written first.
+          yes | "$SM" --licenses > /dev/null 2>&1 || true
+          yes | "$SM" --install \
+            "platform-tools" \
+            "platforms;$SDK_PLATFORM" \
+            "build-tools;$BUILD_TOOLS_VERSION" \
+            "ndk;$NDK_VERSION" > /dev/null
+          test -d "$SDK/ndk/$NDK_VERSION" || { echo "error: NDK $NDK_VERSION did not install"; exit 1; }
+          {
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "NDK_HOME=$SDK/ndk/$NDK_VERSION"
+            echo "ANDROID_NDK_HOME=$SDK/ndk/$NDK_VERSION"
+            echo "ANDROID_NDK_ROOT=$SDK/ndk/$NDK_VERSION"
+          } >> "$GITHUB_ENV"
+          ls "$SDK/ndk"
+          "$SM" --list_installed | grep -E "ndk|build-tools|platforms" | head -20
 
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2.0" --locked
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
 
-      # Tauri Android 需要 lib target + rfd 在 Android 无实现，用脚本适配（桌面平台不受影响）
-      - name: Adapt source for Android (lib target + rfd)
-        run: bash scripts/adapt_for_android.sh
+      - name: Adapt the source for Android
+        run: bash scripts/adapt_for_android.sh arnis
 
       - name: Fetch dependencies
         working-directory: arnis
         run: cargo fetch --locked
 
-      - name: Init Android project
+      - name: Init the Android project
         working-directory: arnis
+        env:
+          CI: 'true'
         run: cargo tauri android init
 
-      # 兜底：Tauri CLI 移动端 build 不会自动把 frontendDist(src/gui) 打包进
-      # APK assets（源码核实：inject_resources 是未调用的死代码），必须显式拷贝。
-      # 双路径拷贝：assets 根（tauri.localhost 直读）和 assets/src/gui（frontendDist 前缀），
-      # 无论运行时按哪种路径加载都能命中。
-      - name: Copy frontend assets into Android project (fallback)
+      # The library embeds `build.frontendDist` at compile time, which is how the
+      # webview is served on a phone. The copy is the second path: it puts the
+      # same files where Android's asset loader reads them, so an APK that
+      # somehow answered from assets still finds a page.
+      - name: Put the frontend in the Android assets as well
         working-directory: arnis
         run: |
+          set -euo pipefail
           mkdir -p gen/android/app/src/main/assets
           cp -r src/gui/. gen/android/app/src/main/assets/
-          mkdir -p gen/android/app/src/main/assets/src
-          cp -r src/gui gen/android/app/src/main/assets/src/
-          echo "=== assets 顶层内容 ==="
-          ls -la gen/android/app/src/main/assets/ | head -25
-          echo "=== index.html 检查（两个路径） ==="
-          ls -lh gen/android/app/src/main/assets/index.html
-          ls -lh gen/android/app/src/main/assets/src/gui/index.html
+          ls gen/android/app/src/main/assets | head -20
+          test -f gen/android/app/src/main/assets/index.html
 
-      - name: Build APK (aarch64)
+      - name: Build the APK
         working-directory: arnis
+        env:
+          CI: 'true'
         run: cargo tauri android build --apk --target aarch64
 
-      # 构建后立即验证 APK 里确实含前端资源（避免又产出闪退包）
-      - name: Verify APK contains frontend assets
+      - name: Check what the APK holds
         working-directory: arnis
         run: |
-          set -e
-          APK=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -1)
+          set -euo pipefail
+          APK="$(find gen/android/app/build/outputs/apk -name '*.apk' | head -1)"
+          test -n "$APK" || { echo "error: no APK was produced"; exit 1; }
           echo "APK: $APK ($(du -h "$APK" | cut -f1))"
-          echo "=== APK assets 内容 ==="
-          unzip -l "$APK" | grep -E "assets/(index\.html|src/gui/index\.html|tauri\.conf\.json)" || true
-          echo "=== index.html 校验 ==="
-          if unzip -l "$APK" | grep -q "assets/index.html"; then
-            echo "OK: assets/index.html 存在"
-          else
-            echo "FAIL: assets/index.html 缺失"
-            exit 1
-          fi
-          echo "=== so 库校验 ==="
-          unzip -l "$APK" | grep "lib/arm64-v8a/libarnis.so" || { echo "FAIL: libarnis.so 缺失"; exit 1; }
-          echo "=== 校验通过 ==="
+          unzip -l "$APK" | grep -E 'assets/index\.html|assets/tauri\.conf\.json|lib/arm64-v8a/libarnis\.so' || true
+          for needed in assets/index.html lib/arm64-v8a/libarnis.so; do
+            unzip -l "$APK" | grep -q "$needed" || { echo "error: $needed is missing"; exit 1; }
+          done
+          # A library of a few kilobytes is a stub: the release build did not link.
+          SO_BYTES="$(unzip -l "$APK" | awk '/lib\/arm64-v8a\/libarnis\.so/ {print $1}')"
+          echo "libarnis.so: $SO_BYTES bytes"
+          test "$SO_BYTES" -gt 4000000
 
-      # Arnis 的 tauri 配置在仓库根目录（非 src-tauri/），产物路径为 arnis/gen/android/...
-      - name: Sign APK (debug keystore)
+      - name: Sign with the debug key
         working-directory: arnis
         run: |
-          set -e
-          APK=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -1)
-          echo "Source APK: $APK"
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          echo "apksigner: $APKSIGNER"
+          set -euo pipefail
+          VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          APK="$(find gen/android/app/build/outputs/apk -name '*.apk' | head -1)"
           KS="$HOME/.android/debug.keystore"
+          mkdir -p "$(dirname "$KS")"
           if [ ! -f "$KS" ]; then
-            keytool -genkeypair -v -keystore "$KS" -storepass android -alias androiddebugkey \
-              -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+            keytool -genkeypair -keystore "$KS" -storepass android \
+              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Android Debug,O=Android,C=US" > /dev/null 2>&1
           fi
-          "$APKSIGNER" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
-            --out arnis-android-v3.0.0.apk "$APK"
-          ls -lh arnis-android-v3.0.0.apk
+          SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          echo "apksigner: $SIGNER"
+          OUT="arnis-android-v${VERSION}-arm64-v8a.apk"
+          "$SIGNER" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
+            --out "$OUT" "$APK"
+          ls -lh "$OUT"
+          unzip -l "$OUT" > /dev/null && echo "the signed APK opens"
+          echo "APK_NAME=$OUT" >> "$GITHUB_ENV"
+          echo "ARNIS_VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Upload APK artifact
+      - name: Upload the APK
         uses: actions/upload-artifact@v7
         with:
           name: arnis-android-apk
-          path: arnis/arnis-android-v3.0.0.apk
+          path: arnis/*.apk
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub Release (optional)
-        if: github.event.inputs.publish_release == 'true'
+      - name: Publish it as a release
+        if: inputs.publish_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${{ github.event.inputs.release_tag }}"
-          APK="arnis/arnis-android-v3.0.0.apk"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          set -euo pipefail
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ]; then TAG="arnis-android-v${ARNIS_VERSION}"; fi
+          APK="arnis/${APK_NAME}"
+          NOTES="Arnis ${ARNIS_VERSION} 的 Android 移植版（arm64-v8a，debug 签名）。
+
+          - 在设置里把存档目录改成输入框显示的路径（App 专属目录，可用文件管理器或数据线取出）
+          - 生成 Bedrock .mcworld 后，把文件移入 Minecraft 后导入
+          - Live 模式需要 Java 运行时，Android 版不支持
+          - 地图瓦片与 OSM/Overture/高程数据来自海外，网络不通时应用会自动换源
+
+          来源：https://github.com/louis-e/arnis (Apache-2.0)"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" \
-              --title "Arnis Android v3.0.0" \
-              --notes "Arnis - Generate real life cities in Minecraft（Android 版 APK，debug 签名）"
+              --title "Arnis Android v${ARNIS_VERSION}" --notes "$NOTES"
           fi
+
+      - name: Write the job summary
+        if: always()
+        run: |
+          {
+            echo "## Arnis Android"
+            echo ""
+            echo "- 上游 ref: \`${{ inputs.upstream_ref }}\`"
+            echo "- 版本: \`${ARNIS_VERSION:-unknown}\`"
+            echo "- APK: \`${APK_NAME:-none}\`"
+            echo "- 签名: debug keystore"
+            echo "- ABI: arm64-v8a"
+          } >> "$GITHUB_STEP_SUMMARY"
