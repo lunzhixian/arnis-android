@@ -93,12 +93,17 @@ jobs:
           echo "sdkmanager: $SM"
           # The runner image pre-accepts the licences it ships with; the NDK and
           # build tools added here need the acceptance record written first.
+          # `yes |` closes its pipe once sdkmanager stops reading, which under
+          # `set -o pipefail` fails the step after a successful install, so the
+          # pipe status is ignored around these two commands.
+          set +o pipefail
           yes | "$SM" --licenses > /dev/null 2>&1 || true
           yes | "$SM" --install \
             "platform-tools" \
             "platforms;$SDK_PLATFORM" \
             "build-tools;$BUILD_TOOLS_VERSION" \
             "ndk;$NDK_VERSION" > /dev/null
+          set -o pipefail
           test -d "$SDK/ndk/$NDK_VERSION" || { echo "error: NDK $NDK_VERSION did not install"; exit 1; }
           {
             echo "ANDROID_HOME=$SDK"
