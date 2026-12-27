@@ -20,7 +20,11 @@
 | **Release** | [Releases](https://github.com/lunzhixian/arnis-android/releases) 里的 `arnis-android-v3.5.0-arm64-v8a.apk` |
 | **Actions** | [Actions → Build Arnis Android APK](https://github.com/lunzhixian/arnis-android/actions) 最新成功 run 的 Artifact `arnis-android-apk`（30 天） |
 
-APK 是 **debug keystore 签名**，安装需允许“未知来源”。仅 arm64-v8a，Android 8.0+。
+APK 是 **debug 签名**（仓库里的 `signing/arnis-debug.p12`，口令 `android`），安装需允许“未知来源”。
+签名固定，之后覆盖升级即可，不用卸载。仅 arm64-v8a，Android 8.0+。
+
+> 从 **v3.1.1 或更早** 升级要先卸载一次：那些包是每次构建临时生成密钥签的，签名对不上，
+> 系统会拒绝覆盖安装。卸载会删掉 `Android/data/com.louisdev.arnis`，里面是旧版生成的世界，先备份。
 
 ## 构建
 

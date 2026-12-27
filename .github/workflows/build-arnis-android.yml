@@ -172,12 +172,23 @@ jobs:
           set -euo pipefail
           VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
           APK="$(find gen/android/app/build/outputs/apk -name '*.apk' | head -1)"
-          KS="$HOME/.android/debug.keystore"
-          mkdir -p "$(dirname "$KS")"
-          if [ ! -f "$KS" ]; then
-            keytool -genkeypair -keystore "$KS" -storepass android \
-              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US" > /dev/null 2>&1
+          # The key in the repository keeps the signature stable from build to
+          # build. A key made fresh on every run would make each update an
+          # uninstall, and an uninstall takes Android/data with it, which is
+          # where the generated worlds are. Fall back to a fresh key only if
+          # the file has been removed on purpose.
+          KS="$GITHUB_WORKSPACE/signing/arnis-debug.p12"
+          if [ -f "$KS" ]; then
+            echo "signing with the repository's debug key"
+          else
+            echo "signing with a fresh debug key: signing/arnis-debug.p12 is missing"
+            KS="$HOME/.android/debug.keystore"
+            mkdir -p "$(dirname "$KS")"
+            if [ ! -f "$KS" ]; then
+              keytool -genkeypair -keystore "$KS" -storepass android \
+                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US" > /dev/null 2>&1
+            fi
           fi
           SIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
           echo "apksigner: $SIGNER"
