@@ -3524,4 +3524,679 @@ patch(
     "locales/en-US.json: counter labels, counts and rates",
 )
 
+# ---- 15. gui/css/styles.css: phone stacking, larger docked panel, bigger counters ----
+patch(
+    ROOT / 'src/gui/css/styles.css',
+    r"""
+/* The progress panel is a dark card of its own, in light and dark mode alike:
+   on the light window the old light-grey track and pale text were nearly the
+   same colour as the page. */
+.progress-section {
+  margin-top: auto;
+  padding: 9px 11px 8px;
+  border: 1px solid #4b525c;
+  border-radius: 10px;
+  background: #23262b;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+""",
+    r"""
+/* The progress panel is a dark card of its own, in light and dark mode alike:
+   on the light window the old light-grey track and pale text were nearly the
+   same colour as the page. */
+.progress-section {
+  margin-top: auto;
+  padding: 11px 13px 10px;
+  border: 1px solid #4b525c;
+  border-radius: 10px;
+  background: #23262b;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+""",
+    'gui/css/styles.css: phone stacking, larger docked panel, bigger counters',
+)
+patch(
+    ROOT / 'src/gui/css/styles.css',
+    r""".progress-row {
+  display: block;
+}
+
+.progress-bar-container {
+  width: 100%;
+  height: 18px;
+  background: #121418;
+  border: 1px solid #5b6470;
+  border-radius: 9px;
+  overflow: hidden;
+  position: relative;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+/* Where the stages change (20 / 70 / 90 / 97 %), so a run's phases show on the bar. */
+""",
+    r""".progress-row {
+  display: block;
+}
+
+.progress-bar-container {
+  width: 100%;
+  height: 22px;
+  background: #121418;
+  border: 1px solid #5b6470;
+  border-radius: 11px;
+  overflow: hidden;
+  position: relative;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+/* Where the stages change (20 / 70 / 90 / 97 %), so a run's phases show on the bar. */
+""",
+    'gui/css/styles.css: phone stacking, larger docked panel, bigger counters',
+)
+patch(
+    ROOT / 'src/gui/css/styles.css',
+    r"""}
+
+#progress-detail {
+  margin-inline-start: auto;
+  min-width: 0;
+  text-align: right;
+  font-size: 1.45em;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: #ffd65c;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+""",
+    r"""}
+
+#progress-detail {
+  margin-inline-start: auto;
+  min-width: 0;
+  text-align: right;
+  font-size: 1.7em;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: #ffd65c;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+""",
+    'gui/css/styles.css: phone stacking, larger docked panel, bigger counters',
+)
+patch(
+    ROOT / 'src/gui/css/styles.css',
+    r"""  background: rgba(255, 255, 255, 0.06);
+  text-align: left;
+}
+
+.progress-fact-label {
+  display: block;
+  font-size: 0.6em;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: #aeb9c6;
+  white-space: nowrap;
+  overflow: hidden;
+""",
+    r"""  background: rgba(255, 255, 255, 0.06);
+  text-align: left;
+}
+
+.progress-fact-label {
+  display: block;
+  font-size: 0.66em;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: #aeb9c6;
+  white-space: nowrap;
+  overflow: hidden;
+""",
+    'gui/css/styles.css: phone stacking, larger docked panel, bigger counters',
+)
+patch(
+    ROOT / 'src/gui/css/styles.css',
+    r"""  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress-fact-value {
+  display: block;
+  font-size: 0.92em;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+""",
+    r"""  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress-fact-value {
+  display: block;
+  font-size: 1.04em;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+""",
+    'gui/css/styles.css: phone stacking, larger docked panel, bigger counters',
+)
+patch(
+    ROOT / 'src/gui/css/styles.css',
+    r""".progress-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 10px;
+  margin-top: 6px;
+  font-size: 0.72em;
+  line-height: 1.5;
+  color: #c6ced8;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-stats > span {
+""",
+    r""".progress-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 10px;
+  margin-top: 6px;
+  font-size: 0.78em;
+  line-height: 1.5;
+  color: #c6ced8;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-stats > span {
+""",
+    'gui/css/styles.css: phone stacking, larger docked panel, bigger counters',
+)
+patch(
+    ROOT / 'src/gui/css/styles.css',
+    r"""
+#progress-step {
+  color: #ffd65c;
+  font-weight: 600;
+}
+
+/* A phone has the controls in a ~130 px column: the progress panel would be
+   squeezed there, so a run's panel docks to the bottom of the screen at full
+   width, with larger numbers. A finished run keeps it until the next Start. */
+@media (max-width: 640px) {
+  .progress-section[data-state="running"],
+  .progress-section[data-state="done"],
+  .progress-section[data-state="error"],
+  .progress-section[data-state="stopped"] {
+    position: fixed;
+    left: 8px;
+""",
+    r"""
+#progress-step {
+  color: #ffd65c;
+  font-weight: 600;
+}
+
+/* A phone has the controls in a narrow column (about a third of the screen):
+   the map and the controls stack vertically there, each at full width. */
+@media (max-width: 640px) {
+  body:not(.map-first) .flex-container {
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+  }
+
+  body:not(.map-first) .map-box {
+    width: 100%;
+    height: 40vh;
+    min-height: 180px;
+    flex: 0 0 auto;
+  }
+
+  body:not(.map-first) .controls-box {
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  body.map-first .flex-container .controls-box {
+    top: 68px;
+    bottom: auto;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: calc(100% - 76px);
+    /* The card is a stacking context of its own (z-index 5 on desktop): it has
+       to outrank the footer, or the docked progress panel inside it paints
+       under the footer pill. */
+    z-index: 30;
+  }
+}
+
+/* A run's progress panel docks to the bottom of a phone's screen at full width,
+   with larger numbers; a finished run keeps it until the next Start. The short
+   window rule also catches a phone held in landscape, where the width is over
+   640 px but the height is small. */
+@media (max-width: 640px), (max-height: 520px) {
+  .progress-section[data-state="running"],
+  .progress-section[data-state="done"],
+  .progress-section[data-state="error"],
+  .progress-section[data-state="stopped"] {
+    position: fixed;
+    left: 8px;
+""",
+    'gui/css/styles.css: phone stacking, larger docked panel, bigger counters',
+)
+patch(
+    ROOT / 'src/gui/css/styles.css',
+    r"""    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 10px;
+    z-index: 70;
+    width: auto;
+    max-height: 66vh;
+    overflow-y: auto;
+    margin: 0;
+    padding: 14px 15px 12px;
+    border-width: 2px;
+    border-color: #5d6673;
+    border-radius: 16px;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
+  }
+
+""",
+    r"""    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 10px;
+    z-index: 70;
+    width: auto;
+    max-height: 78vh;
+    overflow-y: auto;
+    margin: 0;
+    padding: 15px 16px 13px;
+    border-width: 2px;
+    border-color: #5d6673;
+    border-radius: 16px;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
+  }
+
+""",
+    'gui/css/styles.css: phone stacking, larger docked panel, bigger counters',
+)
+patch(
+    ROOT / 'src/gui/css/styles.css',
+    r"""    border-color: #5d6673;
+    border-radius: 16px;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
+  }
+
+  .progress-section .progress-head {
+    min-height: 30px;
+    margin-bottom: 6px;
+  }
+
+  .progress-section .progress-stage {
+    font-size: 0.92em;
+    padding: 3px 12px;
+  }
+
+  .progress-section #progress-detail {
+    font-size: 2em;
+  }
+
+  .progress-section .progress-info-text {
+    font-size: 1em;
+    margin-bottom: 8px;
+  }
+
+  .progress-section .progress-bar-container {
+    height: 26px;
+    border-radius: 13px;
+  }
+
+  .progress-section .progress-bar {
+    border-radius: 12px;
+  }
+
+  .progress-section .progress-eta-overlay {
+    font-size: 0.8em;
+  }
+
+  .progress-section .progress-facts {
+    gap: 7px;
+    margin-top: 10px;
+  }
+
+  .progress-section .progress-fact {
+    padding: 7px 9px 8px;
+    border-radius: 9px;
+  }
+
+  .progress-section .progress-fact-label {
+    font-size: 0.68em;
+  }
+
+  .progress-section .progress-fact-value {
+    font-size: 1.02em;
+  }
+
+  .progress-section .progress-stats {
+    font-size: 0.82em;
+    margin-top: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar::after { animation: none; will-change: auto; }
+  .progress-section[data-state="running"] .progress-stage::before { animation: none; }
+""",
+    r"""    border-color: #5d6673;
+    border-radius: 16px;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
+  }
+
+  .progress-section .progress-head {
+    min-height: 34px;
+    margin-bottom: 6px;
+  }
+
+  .progress-section .progress-stage {
+    font-size: 1em;
+    padding: 4px 14px;
+  }
+
+  .progress-section #progress-detail {
+    font-size: 2.5em;
+  }
+
+  .progress-section .progress-info-text {
+    font-size: 1.05em;
+    margin-bottom: 8px;
+  }
+
+  .progress-section .progress-bar-container {
+    height: 30px;
+    border-radius: 15px;
+  }
+
+  .progress-section .progress-bar {
+    border-radius: 14px;
+  }
+
+  .progress-section .progress-eta-overlay {
+    font-size: 0.85em;
+  }
+
+  .progress-section .progress-facts {
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .progress-section .progress-fact {
+    padding: 9px 10px 10px;
+    border-radius: 10px;
+  }
+
+  .progress-section .progress-fact-label {
+    font-size: 0.74em;
+  }
+
+  .progress-section .progress-fact-value {
+    /* Scales with the screen: "1,450 / 3,500 blocks" has to fit a 360 px phone too. */
+    font-size: clamp(15px, 4.7vw, 19.2px);
+  }
+
+  .progress-section .progress-stats {
+    font-size: 0.9em;
+    margin-top: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar::after { animation: none; will-change: auto; }
+  .progress-section[data-state="running"] .progress-stage::before { animation: none; }
+""",
+    'gui/css/styles.css: phone stacking, larger docked panel, bigger counters',
+)
+# ---- 15. gui/js/progress-ui.js: download share label, unknown total, wider rate tile ----
+patch(
+    ROOT / 'src/gui/js/progress-ui.js',
+    r"""  const v = Math.max(0, Number(n) || 0);
+  if (v > 0 && v < 0.1) return v.toFixed(2);
+  if (v < 10) return v.toFixed(1);
+  return formatInt(v);
+}
+
+function formatBytes(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+""",
+    r"""  const v = Math.max(0, Number(n) || 0);
+  if (v > 0 && v < 0.1) return v.toFixed(2);
+  if (v < 10) return v.toFixed(1);
+  return formatInt(v);
+}
+
+function formatBytes(bytes, maxFrac = 2) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+""",
+    'gui/js/progress-ui.js: download share label, unknown total, wider rate tile',
+)
+patch(
+    ROOT / 'src/gui/js/progress-ui.js',
+    r"""  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  const digits = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  return `${v.toFixed(digits)} ${units[i]}`;
+}
+
+// Counters without a rate of their own: items a second over the last five
+// seconds. A count that goes down starts a new pass.
+function rateFromSamples(done) {
+""",
+    r"""  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  const digits = Math.min(maxFrac, v >= 100 ? 0 : v >= 10 ? 1 : 2);
+  return `${v.toFixed(digits)} ${units[i]}`;
+}
+
+// Counters without a rate of their own: items a second over the last five
+// seconds. A count that goes down starts a new pass.
+function rateFromSamples(done) {
+""",
+    'gui/js/progress-ui.js: download share label, unknown total, wider rate tile',
+)
+patch(
+    ROOT / 'src/gui/js/progress-ui.js',
+    r"""    el.replaceChildren();
+    return;
+  }
+  const spec = COUNTERS[facts.kind];
+  const blocks = [];
+  if (facts.kind === 'download') {
+    blocks.push(factBlock(t(spec.label, spec.fallback), formatBytes(facts.done), false));
+    if (facts.total > 0) {
+      blocks.push(factBlock(t('progress_fact_total', 'Total size'), formatBytes(facts.total), false));
+    }
+    if (facts.rate > 0) {
+      blocks.push(factBlock(t('progress_fact_speed', 'Speed'), `${formatBytes(facts.rate)}/s`, true));
+    }
+  } else {
+    const singular = {
+      tiles: 'blocks',
+      elements: 'elements',
+      columns: 'columns',
+""",
+    r"""    el.replaceChildren();
+    return;
+  }
+  const spec = COUNTERS[facts.kind];
+  const blocks = [];
+  if (facts.kind === 'download') {
+    // The big percentage at the top is the whole run (the download is 1-5 % of
+    // the bar), so the download's own share goes next to its label.
+    const pct = facts.total > 0 ? Math.round((facts.done / facts.total) * 100) : null;
+    blocks.push(
+      factBlock(
+        pct == null ? t(spec.label, spec.fallback) : `${t(spec.label, spec.fallback)} ${pct}%`,
+        formatBytes(facts.done),
+        false,
+      ),
+    );
+    // A server that sends no length (chunked Overpass answers) leaves the total
+    // unknown; say so rather than dropping the tile, and let the engine's last
+    // event fill in the real size when the download ends.
+    blocks.push(
+      factBlock(
+        t('progress_fact_total', 'Total size'),
+        facts.total > 0 ? formatBytes(facts.total) : t('progress_fact_unknown', 'Unknown'),
+        false,
+      ),
+    );
+    if (facts.rate > 0) {
+      blocks.push(factBlock(t('progress_fact_speed', 'Speed'), `${formatBytes(facts.rate, 1)}/s`, true));
+    }
+  } else {
+    const singular = {
+      tiles: 'blocks',
+      elements: 'elements',
+      columns: 'columns',
+""",
+    'gui/js/progress-ui.js: download share label, unknown total, wider rate tile',
+)
+patch(
+    ROOT / 'src/gui/js/progress-ui.js',
+    r"""      const rateText = t(`progress_rate_${spec.unit}`, `{rate} ${singular}/s`, {
+        rate: formatRate(facts.rate),
+      });
+      blocks.push(factBlock(t('progress_fact_speed', 'Speed'), rateText, true));
+    }
+  }
+  el.style.gridTemplateColumns = `repeat(${blocks.length}, minmax(0, 1fr))`;
+  el.replaceChildren(...blocks);
+  el.hidden = false;
+}
+
+function renderTimes() {
+  const elapsedEl = $('progress-elapsed');
+""",
+    r"""      const rateText = t(`progress_rate_${spec.unit}`, `{rate} ${singular}/s`, {
+        rate: formatRate(facts.rate),
+      });
+      blocks.push(factBlock(t('progress_fact_speed', 'Speed'), rateText, true));
+    }
+  }
+  // A rate is the longest value ("1.8 MB/s"): when three tiles sit in a row the
+  // last one gets the widest column so it is not cut off with an ellipsis.
+  const columns =
+    blocks.length === 3
+      ? 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.24fr)'
+      : `repeat(${blocks.length}, minmax(0, 1fr))`;
+  el.style.gridTemplateColumns = columns;
+  el.replaceChildren(...blocks);
+  el.hidden = false;
+}
+
+function renderTimes() {
+  const elapsedEl = $('progress-elapsed');
+""",
+    'gui/js/progress-ui.js: download share label, unknown total, wider rate tile',
+)
+# ---- 15. gui/locales/zh-CN.json: unknown total label ----
+patch(
+    ROOT / 'src/gui/locales/zh-CN.json',
+    r"""  "progress_msg_caves": "正在雕刻洞穴…",
+  "progress_msg_ores": "正在生成矿脉…",
+  "progress_msg_done": "生成完成！",
+  "progress_msg_archive_ready": "本地缓存已就绪。",
+  "progress_fact_downloaded": "已下载",
+  "progress_fact_total": "总大小",
+  "progress_fact_speed": "速度",
+  "progress_fact_generated": "已生成",
+  "progress_fact_processed": "已处理",
+  "progress_fact_saved": "已保存",
+  "progress_fact_written": "已写入",
+  "progress_count_tiles": "{done} / {total} 块",
+""",
+    r"""  "progress_msg_caves": "正在雕刻洞穴…",
+  "progress_msg_ores": "正在生成矿脉…",
+  "progress_msg_done": "生成完成！",
+  "progress_msg_archive_ready": "本地缓存已就绪。",
+  "progress_fact_downloaded": "已下载",
+  "progress_fact_total": "总大小",
+  "progress_fact_unknown": "未知",
+  "progress_fact_speed": "速度",
+  "progress_fact_generated": "已生成",
+  "progress_fact_processed": "已处理",
+  "progress_fact_saved": "已保存",
+  "progress_fact_written": "已写入",
+  "progress_count_tiles": "{done} / {total} 块",
+""",
+    'gui/locales/zh-CN.json: unknown total label',
+)
+# ---- 15. gui/locales/en-US.json: unknown total label ----
+patch(
+    ROOT / 'src/gui/locales/en-US.json',
+    r"""  "progress_msg_caves": "Carving caves…",
+  "progress_msg_ores": "Sprinkling ore veins…",
+  "progress_msg_done": "Generation complete!",
+  "progress_msg_archive_ready": "Local archive is ready.",
+  "progress_fact_downloaded": "Downloaded",
+  "progress_fact_total": "Total size",
+  "progress_fact_speed": "Speed",
+  "progress_fact_generated": "Built",
+  "progress_fact_processed": "Processed",
+  "progress_fact_saved": "Saved",
+  "progress_fact_written": "Written",
+  "progress_count_tiles": "{done} / {total} blocks",
+""",
+    r"""  "progress_msg_caves": "Carving caves…",
+  "progress_msg_ores": "Sprinkling ore veins…",
+  "progress_msg_done": "Generation complete!",
+  "progress_msg_archive_ready": "Local archive is ready.",
+  "progress_fact_downloaded": "Downloaded",
+  "progress_fact_total": "Total size",
+  "progress_fact_unknown": "Unknown",
+  "progress_fact_speed": "Speed",
+  "progress_fact_generated": "Built",
+  "progress_fact_processed": "Processed",
+  "progress_fact_saved": "Saved",
+  "progress_fact_written": "Written",
+  "progress_count_tiles": "{done} / {total} blocks",
+""",
+    'gui/locales/en-US.json: unknown total label',
+)
+
+
 summary()
