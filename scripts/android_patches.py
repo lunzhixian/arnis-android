@@ -701,4 +701,433 @@ patch(
     "locales/zh-CN.json: message for a zero-area selection",
 )
 
+
+# ---------------------------------------------------------------------------
+# 9. Amap tiles as the default map, corrected from GCJ-02 to WGS-84
+# ---------------------------------------------------------------------------
+# The default OSM host is slow or unreachable on many mainland networks. Amap
+# serves its (Chinese-labelled, detailed) tiles from domestic CDNs, but in
+# GCJ-02: drawn as-is they are several hundred metres off the WGS-84
+# coordinates the selection and the OSM backend use. The tile layer is nudged
+# by the projection difference at the map centre, so imagery, selection and
+# markers all agree.
+index_html = SRC / "gui" / "index.html"
+locale_en = SRC / "gui" / "locales" / "en-US.json"
+
+patch(
+    bbox_js,
+    """    // Define available tile themes
+    var tileThemes = {
+        'osm': {
+""",
+    """    // Mainland Chinese tile providers (Amap here) serve GCJ-02 tiles while the
+    // rest of the app works in WGS-84. The offset is a few hundred metres and
+    // varies by city, so a GCJ tile layer is nudged by the projection of the
+    // difference at the map centre: imagery lines up with selections and markers.
+    function gcj02Delta(lat, lng) {
+        if (lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271) {
+            return [0, 0];
+        }
+        var a = 6378245.0, ee = 0.00669342162296594323;
+        var x = lng - 105.0, y = lat - 35.0;
+        var dLat = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+        dLat += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+        dLat += (20.0 * Math.sin(y * Math.PI) + 40.0 * Math.sin(y / 3.0 * Math.PI)) * 2.0 / 3.0;
+        dLat += (160.0 * Math.sin(y / 12.0 * Math.PI) + 320.0 * Math.sin(y * Math.PI / 30.0)) * 2.0 / 3.0;
+        var dLng = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+        dLng += (20.0 * Math.sin(6.0 * x * Math.PI) + 20.0 * Math.sin(2.0 * x * Math.PI)) * 2.0 / 3.0;
+        dLng += (20.0 * Math.sin(x * Math.PI) + 40.0 * Math.sin(x / 3.0 * Math.PI)) * 2.0 / 3.0;
+        dLng += (150.0 * Math.sin(x / 12.0 * Math.PI) + 300.0 * Math.sin(x / 30.0 * Math.PI)) * 2.0 / 3.0;
+        var radLat = lat / 180.0 * Math.PI;
+        var magic = Math.sin(radLat);
+        magic = 1 - ee * magic * magic;
+        var sqrtMagic = Math.sqrt(magic);
+        dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * Math.PI);
+        dLng = (dLng * 180.0) / (a / sqrtMagic * Math.cos(radLat) * Math.PI);
+        return [dLat, dLng];
+    }
+
+    function applyGcjCorrection(layer) {
+        // The nudge moves the tiles off the viewport they were loaded for, so ask
+        // for a ring of extra tiles around it: without this the far edges go blank.
+        var baseTiledPixelBounds = layer._getTiledPixelBounds;
+        layer._getTiledPixelBounds = function (center) {
+            var bounds = baseTiledPixelBounds.call(this, center);
+            var delta = gcj02Delta(center.lat, center.lng);
+            if (delta[0] === 0 && delta[1] === 0) return bounds;
+            var zoom = this._tileZoom;
+            var here = this._map.project(center, zoom);
+            var gcj = this._map.project(
+                L.latLng(center.lat + delta[0], center.lng + delta[1]), zoom);
+            if (isNaN(here.x) || isNaN(here.y) || isNaN(gcj.x) || isNaN(gcj.y)) return bounds;
+            var pad = L.point(Math.abs(here.x - gcj.x), Math.abs(here.y - gcj.y)).add([1, 1]);
+            return L.bounds(bounds.min.subtract(pad), bounds.max.add(pad));
+        };
+        // GridLayer recomputes the tile container transform on every view change;
+        // wrapping it keeps the nudge in step with panning and zooming.
+        layer._setZoomTransform = function (level, center, zoom) {
+            var scale = this._map.getZoomScale(zoom, level.zoom);
+            var pos = level.origin.multiplyBy(scale)
+                .subtract(this._map._getNewPixelOrigin(center, zoom)).round();
+            var delta = gcj02Delta(center.lat, center.lng);
+            if (delta[0] !== 0 || delta[1] !== 0) {
+                var here = this._map.project(center, zoom);
+                var gcj = this._map.project(L.latLng(center.lat + delta[0], center.lng + delta[1]), zoom);
+                pos = pos.add(new L.Point(here.x - gcj.x, here.y - gcj.y)).round();
+            }
+            if (L.Browser.any3d) {
+                L.DomUtil.setTransform(level.el, pos, scale);
+            } else {
+                L.DomUtil.setPosition(level.el, pos);
+            }
+        };
+    }
+
+    // Define available tile themes
+    var tileThemes = {
+        // Amap: Chinese labels and a domestic CDN; GCJ-02 tiles, corrected above.
+        'amap': {
+            url: 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
+            options: {
+                attribution: '&copy; <a href="https://www.amap.com/" target="_blank">高德地图</a>',
+                subdomains: '1234',
+                maxZoom: 18
+            },
+            gcj: true
+        },
+        'amap-satellite': {
+            url: 'https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
+            options: {
+                attribution: '&copy; <a href="https://www.amap.com/" target="_blank">高德地图</a>',
+                subdomains: '1234',
+                maxZoom: 18
+            },
+            gcj: true
+        },
+        'osm': {
+""",
+    "gui/js/bbox.js: Amap tile themes with GCJ-02 correction",
+)
+
+patch(
+    bbox_js,
+    """            currentTileLayer = L.tileLayer(theme.url, theme.options);
+
+            var errorCount = 0;
+""",
+    """            currentTileLayer = L.tileLayer(theme.url, theme.options);
+            if (theme.gcj) applyGcjCorrection(currentTileLayer);
+
+            var errorCount = 0;
+""",
+    "gui/js/bbox.js: apply GCJ-02 correction to GCJ themes",
+)
+
+patch(
+    bbox_js,
+    """    var BASEMAP_FALLBACK_CHAIN = [
+        'osm',
+""",
+    """    var BASEMAP_FALLBACK_CHAIN = [
+        'amap',
+        'amap-satellite',
+        'osm',
+""",
+    "gui/js/bbox.js: Amap first in the basemap failover chain",
+)
+
+patch(
+    bbox_js,
+    """    // Load saved theme or default to OSM
+    var savedTheme = localStorage.getItem('selectedTileTheme') || 'osm';
+    var selectedEarthTheme = savedTheme;
+""",
+    """    // Amap is the default now. Once per install the old default ('osm', or
+    // nothing stored) is migrated; picking OSM again afterwards still sticks.
+    if (!localStorage.getItem('amapDefaultV1')) {
+        localStorage.setItem('amapDefaultV1', '1');
+        if (!localStorage.getItem('selectedTileTheme') || localStorage.getItem('selectedTileTheme') === 'osm') {
+            localStorage.setItem('selectedTileTheme', 'amap');
+        }
+    }
+    var savedTheme = localStorage.getItem('selectedTileTheme') || 'amap';
+    var selectedEarthTheme = savedTheme;
+""",
+    "gui/js/bbox.js: default to Amap with a one-time preference migration",
+)
+
+patch(
+    index_html,
+    """                      <option value="osm">Standard</option>
+                      <option value="esri-imagery" data-localize="map_theme_satellite">Satellite</option>
+""",
+    """                      <option value="amap" data-localize="map_theme_amap">高德地图</option>
+                      <option value="amap-satellite" data-localize="map_theme_amap_satellite">高德卫星</option>
+                      <option value="osm">Standard</option>
+                      <option value="esri-imagery" data-localize="map_theme_satellite">Satellite</option>
+""",
+    "gui/index.html: Amap options in the map theme selector",
+)
+
+patch(
+    main_js,
+    """  // Load saved tile theme preference
+  const savedTileTheme = localStorage.getItem('selectedTileTheme') || 'osm';
+  tileThemeSelect.value = savedTileTheme;
+""",
+    """  // The map defaults to Amap now; run the same one-time migration as the map frame.
+  if (!localStorage.getItem('amapDefaultV1')) {
+    localStorage.setItem('amapDefaultV1', '1');
+    if (!localStorage.getItem('selectedTileTheme') || localStorage.getItem('selectedTileTheme') === 'osm') {
+      localStorage.setItem('selectedTileTheme', 'amap');
+    }
+  }
+  // Load saved tile theme preference
+  const savedTileTheme = localStorage.getItem('selectedTileTheme') || 'amap';
+  tileThemeSelect.value = savedTileTheme;
+""",
+    "gui/js/main.js: default theme migration in the theme selector",
+)
+
+patch(
+    locale,
+    """  "map_theme": "地图主题",
+""",
+    """  "map_theme": "地图主题",
+  "map_theme_amap": "高德地图",
+  "map_theme_amap_satellite": "高德卫星",
+""",
+    "locales/zh-CN.json: Amap theme labels",
+)
+
+patch(
+    locale_en,
+    """  "map_theme": "Map Theme",
+""",
+    """  "map_theme": "Map Theme",
+  "map_theme_amap": "Amap",
+  "map_theme_amap_satellite": "Amap Satellite",
+""",
+    "locales/en-US.json: Amap theme labels",
+)
+
+# ---------------------------------------------------------------------------
+# 10. A run that cannot stay at 0-1%: probe the data sources and fail fast
+# ---------------------------------------------------------------------------
+# On a phone, the first network steps of a run are: the tile archive index
+# (120 s timeout), then Overpass instances one after another (360 s each). A
+# host that does not answer on the user's network therefore keeps the bar at
+# 0-1% for many minutes per host, with no hint of what is happening. Android
+# has no --overpass-url either. So: probe the Overpass instances in parallel
+# with a tiny query and put the ones that answered first; shorten the connect
+# timeouts; and report which source is being tried on the status line.
+patch(
+    retrieve,
+    """const MIRROR_OVERPASS_URLS: &[&str] = &[
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
+];
+""",
+    """const MIRROR_OVERPASS_URLS: &[&str] = &[
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+""",
+    "retrieve_data.rs: more Overpass mirrors",
+)
+
+patch(
+    retrieve,
+    """        servers
+    } else {
+        urls.clone()
+    }
+}
+""",
+    """        servers
+    } else {
+        urls.clone()
+    }
+}
+
+/// Asks every Overpass instance a tiny query at once and returns the ones that
+/// answered, fastest first. Android has no `--overpass-url`: without this a
+/// dead mirror costs its full timeout before the next one is even tried.
+#[cfg(target_os = "android")]
+fn probe_overpass_urls(candidates: &[String]) -> Vec<String> {
+    use std::sync::mpsc;
+    use std::time::Instant;
+    let (tx, rx) = mpsc::channel::<(u128, String)>();
+    for url in candidates {
+        let url = url.clone();
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let Ok(client) = ClientBuilder::new()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(12))
+                .user_agent(OSM_USER_AGENT)
+                .build()
+            else {
+                return;
+            };
+            let query = "[out:json][timeout:5];node(1);out;";
+            if let Ok(resp) = client.get(url.as_str()).query(&[("data", query)]).send() {
+                if resp.status().is_success() {
+                    if let Ok(body) = resp.text() {
+                        if body.contains("\\"version\\"") {
+                            let _ = tx.send((started.elapsed().as_millis(), url));
+                        }
+                    }
+                }
+            }
+        });
+    }
+    drop(tx);
+    let mut answered: Vec<(u128, String)> = rx.iter().collect();
+    answered.sort_by_key(|(ms, _)| *ms);
+    answered.into_iter().map(|(_, url)| url).collect()
+}
+""",
+    "retrieve_data.rs: parallel Overpass reachability probe",
+)
+
+patch(
+    retrieve,
+    """    let client: Client = ClientBuilder::new()
+        .timeout(Duration::from_secs(timeout_secs))
+        .user_agent(OSM_USER_AGENT)
+        .build()?;
+""",
+    """    let client: Client = ClientBuilder::new()
+        // A host that never answers must not hold the run: Android relies on the
+        // mirrors getting a turn in seconds, not after a full timeout.
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(timeout_secs))
+        .user_agent(OSM_USER_AGENT)
+        .build()?;
+""",
+    "retrieve_data.rs: connect timeout for Overpass requests",
+)
+
+patch(
+    retrieve,
+    """    let arnis_api_servers = overpass_urls();
+    let api_servers: Vec<&str> = vec![];
+""",
+    """    #[allow(unused_mut)]
+    let mut arnis_api_servers = overpass_urls();
+    // Probe first on Android: the instances that answer go first, the rest stay
+    // behind them as a last resort so nothing that might work is dropped.
+    #[cfg(target_os = "android")]
+    {
+        emit_gui_progress_update(
+            crate::progress::MESSAGE_ONLY,
+            "Checking OSM data sources...",
+        );
+        let answered = probe_overpass_urls(&arnis_api_servers);
+        // Not one instance answered a few-node query: the long query cannot
+        // succeed either, and trying each for its full timeout is the
+        // "stuck at 1%" this probe exists to avoid.
+        if answered.is_empty() {
+            let msg = "No OSM data source could be reached. Check the network and try again.";
+            crate::progress::emit_gui_error(msg);
+            return Err(msg.into());
+        }
+        let mut rest = arnis_api_servers.clone();
+        rest.retain(|u| !answered.contains(u));
+        arnis_api_servers = answered;
+        arnis_api_servers.extend(rest);
+    }
+    let api_servers: Vec<&str> = vec![];
+""",
+    "retrieve_data.rs: probe instances before the long query",
+)
+
+patch(
+    retrieve,
+    """            for (i, (url, kind)) in request_plan.iter().enumerate() {
+                let timeout_secs = if url.contains("private.coffee") {
+                    120
+                } else {
+                    360
+                };
+                println!("Downloading from {url} with method {download_method}...");
+""",
+    """            for (i, (url, kind)) in request_plan.iter().enumerate() {
+                // A phone gives up on a slow instance sooner than a desktop run;
+                // the probe already put the answering instances first.
+                #[cfg(target_os = "android")]
+                let timeout_secs = 200;
+                #[cfg(not(target_os = "android"))]
+                let timeout_secs = if url.contains("private.coffee") {
+                    120
+                } else {
+                    360
+                };
+                #[cfg(target_os = "android")]
+                emit_gui_progress_update(
+                    crate::progress::MESSAGE_ONLY,
+                    &format!("Downloading data from source {}/{}...", i + 1, total),
+                );
+                println!("Downloading from {url} with method {download_method}...");
+""",
+    "retrieve_data.rs: per-source status and shorter Android timeout",
+)
+
+patch(
+    SRC / "osm_tiles.rs",
+    """    crate::net::ensure_online("OSM tile archive index")?;
+    let body = client
+        .get(&url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.bytes())
+""",
+    """    crate::net::ensure_online("OSM tile archive index")?;
+    // On Android an index host that does not answer must hand over to Overpass
+    // quickly instead of holding the run at 1% for two minutes.
+    #[cfg(target_os = "android")]
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(12))
+        .user_agent(crate::retrieve_data::OSM_USER_AGENT)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let body = client
+        .get(&url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.bytes())
+""",
+    "osm_tiles.rs: short index timeout on Android",
+)
+
+# ---------------------------------------------------------------------------
+# 11. The front end says why a start was refused
+# ---------------------------------------------------------------------------
+# A refused gui_start_generation used to be logged and then wipe the status
+# line, leaving the bar at 0%. The reason belongs on the line.
+patch(
+    main_js,
+    """  } catch (error) {
+    console.error("Error starting generation:", error);
+  } finally {
+""",
+    """  } catch (error) {
+    console.error("Error starting generation:", error);
+    // A refused start used to clear the status line and leave the bar at 0%,
+    // which reads as a hung run: show the backend's reason instead.
+    const info = document.getElementById('progress-info');
+    if (info) {
+      info.textContent = (error && (error.message || error.toString())) || String(error);
+      info.style.color = "#fa7878";
+    }
+  } finally {
+""",
+    "gui/js/main.js: show the reason when the start is refused",
+)
+
 summary()

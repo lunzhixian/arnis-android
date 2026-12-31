@@ -53,11 +53,13 @@ Actions → **Build Arnis Android APK** → Run workflow：
 | 更新检查会指向桌面版发布页 | Android 返回明确错误（前端只记日志） |
 | Discord RPC 在沙箱里连不上 | `gui_discord_available()` 返回 false，设置项隐藏 |
 | Live 模式要跑 Java 服务端 | `gui_live_start` 直接说明 Android 没有 JVM |
-| Arnis 自家 Overpass 会对某些网络 403/429 | Android 的 `overpass_urls()` 在它后面追加公共镜像（`overpass.kumi.systems`、`overpass-api.de`），失败的服务器由抓取循环自动跳过 |
+| Arnis 自家 Overpass 会对某些网络 403/429 | Android 的 `overpass_urls()` 在它后面追加公共镜像（`overpass-api.de`、`overpass.kumi.systems`、`overpass.private.coffee`、`maps.mail.ru`）；每次生成先用小查询并行探测，能应答的排前面，全部不通直接报错，不再逐台等 360 秒超时 |
 | 缓存/临时目录 | `user_cache_dir()`、Bedrock staging 在 `dirs::cache_dir()` 为空时回退到 App 自己的 cache |
 | 资源加载 | 编译期把 `frontendDist` 嵌入 `.so`，另外把同一份文件复制进 `assets/` 作第二条路 |
 | 没有 logcat 也能查 | 启动步骤和 panic 写进 `arnis-boot.log` |
 | 手机上轻点矩形工具会画出零面积选区，点「开始生成」报 `Failed to parse bounding box: Invalid LLBBox: min_lng … >= max_lng …` | `bbox.js` 拒绝 6 位小数下宽或高为 0 的选区并提示「选区太小，请拖拽出一个更大的区域」，不再显示「选择已确认」；`main.js` 手动输入坐标也要求最小纬度 < 最大纬度、最小经度 < 最大经度（`locales/zh-CN.json` 增加对应中文提示） |
+| 默认 OSM 底图在国内网络慢/打不开 | 新增「高德地图」「高德卫星」主题并设为默认；高德瓦片是 GCJ-02，图层按地图中心偏移量自动纠偏，选区和坐标仍为 WGS-84；主题选择里可随时切回 Standard（OSM） |
+| 生成时长时间停在 0%–1% | 瓦片归档索引超时缩到 12 秒；Overpass 先并行探测可用镜像再下载；状态栏显示「Checking OSM data sources...」「Downloading data from source n/m...」；全部不通时直接报错而不是逐台等待；`gui_start_generation` 被拒绝时把原因显示出来 |
 
 ## 文件都在哪
 
@@ -76,7 +78,7 @@ Actions → **Build Arnis Android APK** → Run workflow：
 - **Java 存档手机上的 Minecraft 打不开**：Android 版 Minecraft 是 Bedrock。Java 存档只能当作“导出格式”，生成后自己拷到电脑。
 - **Live 模式不可用**：需要 Java 运行时，Android 没有。
 - **不能弹文件夹选择器**：设置里直接填路径（默认值已经是可写目录）。
-- **数据源在海外**：OSM 瓦片链会自动换源，Overpass 有镜像；Overture / 高程 / WorldCover 走 AWS 等海外服务，网络不通时生成会失败。
+- **数据源在海外**：底图默认换成高德，OSM 瓦片链仍作为后备；生成用的 OSM 数据（瓦片归档 / Overpass）和 Overture / 高程 / WorldCover 走海外服务，网络受限时会在检查数据源后报错，换网络或代理后重试。
 - **手机性能有限**：真实世界生成很吃内存和 CPU，选区要小、别开满所有细节。
 - 只有 arm64-v8a；debug 签名。
 
