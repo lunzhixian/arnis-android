@@ -932,6 +932,8 @@ patch(
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
     "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass.osm.ch/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
 """,
@@ -1060,21 +1062,46 @@ patch(
                 // A phone gives up on a slow instance sooner than a desktop run;
                 // the probe already put the answering instances first.
                 #[cfg(target_os = "android")]
-                let timeout_secs = 200;
+                let timeout_secs = 90;
                 #[cfg(not(target_os = "android"))]
                 let timeout_secs = if url.contains("private.coffee") {
                     120
                 } else {
                     360
                 };
+                // Every source tried moves the bar on (1% to 5%), so a run that
+                // is working through slow instances no longer looks stuck at 1%.
                 #[cfg(target_os = "android")]
                 emit_gui_progress_update(
-                    crate::progress::MESSAGE_ONLY,
-                    &format!("Downloading data from source {}/{}...", i + 1, total),
+                    1.0 + 4.0 * (i as f64 / total.max(1) as f64),
+                    &format!(
+                        "Downloading data from source {}/{} ({})...",
+                        i + 1,
+                        total,
+                        url_host(url)
+                    ),
                 );
                 println!("Downloading from {url} with method {download_method}...");
 """,
-    "retrieve_data.rs: per-source status and shorter Android timeout",
+    "retrieve_data.rs: per-source status, progress and shorter Android timeout",
+)
+
+patch(
+    retrieve,
+    """                        if i + 1 < total {
+                            let delay_secs = if *kind == ServerKind::Fallback { 5 } else { 3 };
+                            println!("Retrying in {delay_secs}s (attempt {}/{total})...", i + 1);
+""",
+    """                        if i + 1 < total {
+                            // On a phone the next source answers sooner than the wait:
+                            // keep the pause short so a run of dead mirrors passes fast.
+                            #[cfg(target_os = "android")]
+                            let delay_secs = if *kind == ServerKind::Fallback { 2 } else { 1 };
+                            #[cfg(not(target_os = "android"))]
+                            let delay_secs = if *kind == ServerKind::Fallback { 5 } else { 3 };
+                            println!("Retrying in {delay_secs}s (attempt {}/{total})...", i + 1);
+""",
+    "retrieve_data.rs: shorter retry pause on Android",
 )
 
 patch(
@@ -1128,6 +1155,37 @@ patch(
   } finally {
 """,
     "gui/js/main.js: show the reason when the start is refused",
+)
+
+# ---------------------------------------------------------------------------
+# 12. The "no source answered" error in the window's own language
+# ---------------------------------------------------------------------------
+# emit_gui_error cuts the status line to 35 characters, so this arrives as
+# "Error! No OSM data source could be reac". Show the full localized message.
+meld_js = SRC / "gui" / "js" / "meld-features.js"
+patch(
+    meld_js,
+    """export function progressText({ message = '', detail = '' }) {
+  if (message.startsWith('region_download_fallback')) {
+""",
+    """export function progressText({ message = '', detail = '' }) {
+  if ((detail || '').includes('No OSM data source could be reached') || message.includes('No OSM data source')) {
+    const text = t('osm_no_source', 'No OSM data source could be reached. Check the network and try again.');
+    return { text, title: detail, log: detail || message, notice: false };
+  }
+  if (message.startsWith('region_download_fallback')) {
+""",
+    "gui/js/meld-features.js: localized text for the no-source error",
+)
+
+patch(
+    locale,
+    """  "map_area_too_small": "选区太小，请拖拽出一个更大的区域。",
+""",
+    """  "map_area_too_small": "选区太小，请拖拽出一个更大的区域。",
+  "osm_no_source": "无法连接 OSM 数据源（所有 Overpass 镜像均无应答），请检查网络或切换网络后重试。",
+""",
+    "locales/zh-CN.json: no-source error text",
 )
 
 summary()
