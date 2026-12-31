@@ -57,6 +57,7 @@ Actions → **Build Arnis Android APK** → Run workflow：
 | 缓存/临时目录 | `user_cache_dir()`、Bedrock staging 在 `dirs::cache_dir()` 为空时回退到 App 自己的 cache |
 | 资源加载 | 编译期把 `frontendDist` 嵌入 `.so`，另外把同一份文件复制进 `assets/` 作第二条路 |
 | 没有 logcat 也能查 | 启动步骤和 panic 写进 `arnis-boot.log` |
+| 手机上轻点矩形工具会画出零面积选区，点「开始生成」报 `Failed to parse bounding box: Invalid LLBBox: min_lng … >= max_lng …` | `bbox.js` 拒绝 6 位小数下宽或高为 0 的选区并提示「选区太小，请拖拽出一个更大的区域」，不再显示「选择已确认」；`main.js` 手动输入坐标也要求最小纬度 < 最大纬度、最小经度 < 最大经度（`locales/zh-CN.json` 增加对应中文提示） |
 
 ## 文件都在哪
 

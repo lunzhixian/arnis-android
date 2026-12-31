@@ -637,4 +637,68 @@ for description, ok in checks:
     if not ok:
         raise SystemExit(f"[FAIL] {description}")
 
+# ---------------------------------------------------------------------------
+# 8. The map's selection cannot be zero-width or zero-height
+# ---------------------------------------------------------------------------
+# A tap with the "Choose area" tool (no drag) still fires draw:created with a
+# zero-area rectangle. Every handle lands on one point, the parent window says
+# "selection confirmed", and only Start fails with a raw
+# "Failed to parse bounding box: Invalid LLBBox: min_lng ... >= max_lng ..."
+# because the backend refuses equal corners. A box that collapses below the
+# 6-decimal precision formatBounds sends is refused the same way, so the check
+# is done on that same rounded text: the map drops the box and explains, the
+# manual coordinate field asks for min < max too.
+bbox_js = SRC / "gui" / "js" / "bbox.js"
+main_js = SRC / "gui" / "js" / "main.js"
+locale = SRC / "gui" / "locales" / "zh-CN.json"
+
+patch(
+    bbox_js,
+    """    map.on('draw:created', function (e) {
+        var area = isArea(e.layer);
+        var adding = area && _drawing && _addToSelection && !_shapesLocked && areaLayers().length > 0;
+""",
+    """    map.on('draw:created', function (e) {
+        var area = isArea(e.layer);
+        // A tap with the rectangle tool draws a zero-area box; a handle dragged onto
+        // the opposite edge collapses one too. The backend refuses equal corners, so
+        // drop the box here while the user can still see why.
+        if (area) {
+            var drawn = e.layer.getBounds();
+            if (drawn.getNorth().toFixed(6) === drawn.getSouth().toFixed(6) ||
+                drawn.getEast().toFixed(6) === drawn.getWest().toFixed(6)) {
+                showRotationToast(mapText('map_area_too_small', 'Selection is too small: drag a larger area.'));
+                return;
+            }
+        }
+        var adding = area && _drawing && _addToSelection && !_shapesLocked && areaLayers().length > 0;
+""",
+    "gui/js/bbox.js: refuse zero-area map selections",
+)
+
+patch(
+    main_js,
+    """        lat2 >= -90 && lat2 <= 90 &&
+        lng2 >= -180 && lng2 <= 180
+      ) {
+""",
+    """        lat2 >= -90 && lat2 <= 90 &&
+        lng2 >= -180 && lng2 <= 180 &&
+        // Equal or swapped corners parse as a box the backend refuses; treat them as input error.
+        lat1 < lat2 && lng1 < lng2
+      ) {
+""",
+    "gui/js/main.js: manual bbox input needs min < max",
+)
+
+patch(
+    locale,
+    """  "map_shape_date_line": "请在 180° 经线的一侧绘制区域。",
+""",
+    """  "map_shape_date_line": "请在 180° 经线的一侧绘制区域。",
+  "map_area_too_small": "选区太小，请拖拽出一个更大的区域。",
+""",
+    "locales/zh-CN.json: message for a zero-area selection",
+)
+
 summary()
