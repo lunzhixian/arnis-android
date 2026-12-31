@@ -1961,4 +1961,1567 @@ patch(
 )
 
 
+
+# ---------------------------------------------------------------------------
+# 14. Detailed transfer counters: downloaded / total, bytes a second, items done
+# ---------------------------------------------------------------------------
+# The progress panel could say which phase it was in, but not how far a
+# download or a build actually was. The engine now rides structured counts on
+# the existing progress event (`meta`): bytes done / total and the byte rate
+# while a download streams, tiles / elements / columns / regions / chunks done
+# and total for the build passes. The window shows them as three tiles under
+# the bar and, on a phone, docks the whole panel to the bottom of the screen at
+# full width instead of squeezing it into the narrow control column.
+progress_rs = SRC / "progress.rs"
+osm_tiles_rs = SRC / "osm_tiles.rs"
+data_processing_rs = SRC / "data_processing.rs"
+ground_generation_rs = SRC / "ground_generation.rs"
+java_editor_rs = SRC / "world_editor" / "java.rs"
+bedrock_editor_rs = SRC / "world_editor" / "bedrock.rs"
+patch(
+    progress_rs,
+    r"""    }
+}
+
+/// A job's `piece` record (see `progress_json`), for the map in the window.
+pub fn emit_gui_piece(piece: &serde_json::Value) {
+    if let Some(window) = get_main_window() {
+""",
+    r"""    }
+}
+
+/// A progress emit that also carries structured detail for the window (`meta` in
+/// the payload): the bytes of a download in flight, the tiles of an area build.
+/// Additive field, like `streaming`; sites that have nothing to add stay on the
+/// plain fn.
+pub fn emit_gui_progress_meta(progress: f64, message: &str, meta: serde_json::Value) {
+    emit_gui_progress_meta_ex(progress, message, None, meta);
+}
+
+/// [`emit_gui_progress_meta`] with the stream-to-disk flag of
+/// [`emit_gui_progress_update_ex`] where the stage knows it.
+pub fn emit_gui_progress_meta_ex(
+    progress: f64,
+    message: &str,
+    streaming: Option<bool>,
+    meta: serde_json::Value,
+) {
+    if emits_suppressed(progress, message) {
+        return;
+    }
+    remember_status(message);
+    crate::progress_json::progress(progress, message);
+    crate::discord::progress(message);
+    if let Some(window) = get_main_window() {
+        let mut payload = json!({
+            "progress": clamp_progress(progress),
+            "message": message,
+            "meta": meta
+        });
+        if let Some(streaming) = streaming {
+            payload["streaming"] = json!(streaming);
+        }
+        if let Err(e) = window.emit("progress-update", payload) {
+            eprintln!("Failed to emit progress event: {e}");
+        }
+    }
+}
+
+/// A job's `piece` record (see `progress_json`), for the map in the window.
+pub fn emit_gui_piece(piece: &serde_json::Value) {
+    if let Some(window) = get_main_window() {
+""",
+    "src/progress.rs: progress emits that carry structured `meta`",
+)
+patch(
+    retrieve,
+    r"""    url: &str,
+    query: &str,
+    timeout_secs: u64,
+) -> Result<String, Box<dyn std::error::Error>> {
+    // reqwest's `gzip` feature sets Accept-Encoding and decodes; setting it here disables that.
+    let client: Client = ClientBuilder::new()
+        // A host that never answers must not hold the run: Android relies on the
+""",
+    r"""    url: &str,
+    query: &str,
+    timeout_secs: u64,
+    progress_base: f64,
+    progress_span: f64,
+) -> Result<String, Box<dyn std::error::Error>> {
+    use std::io::Read as _;
+    use std::time::Instant;
+
+    // reqwest's `gzip` feature sets Accept-Encoding and decodes; setting it here disables that.
+    let client: Client = ClientBuilder::new()
+        // A host that never answers must not hold the run: Android relies on the
+""",
+    "src/retrieve_data.rs: download_with_reqwest takes the source's bar share",
+)
+patch(
+    retrieve,
+    r"""        .user_agent(OSM_USER_AGENT)
+        .build()?;
+
+    let response: Result<reqwest::blocking::Response, reqwest::Error> =
+        client.get(url).query(&[("data", query)]).send();
+
+    match response {
+        Ok(resp) => {
+            emit_gui_progress_update(3.0, "");
+            if resp.status().is_success() {
+                // reqwest says only "error decoding response body"; the cause is in its sources.
+                let text = resp.text().map_err(|e| with_causes(&e))?;
+                if text.is_empty() {
+                    return Err("Received invalid data from server".into());
+                }
+""",
+    r"""        .user_agent(OSM_USER_AGENT)
+        .build()?;
+
+    let response: Result<reqwest::blocking::Response, reqwest::Error> = client
+        .get(url)
+        .query(&[("data", query)])
+        // The announced length then counts the bytes read, for "downloaded / total".
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .send();
+
+    match response {
+        Ok(mut resp) => {
+            if resp.status().is_success() {
+                // A server that compresses anyway announces the compressed length:
+                // the total is unknown then, and only the bytes read are shown.
+                let encoded = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_ENCODING)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| !v.is_empty() && !v.eq_ignore_ascii_case("identity"));
+                let total = if encoded {
+                    0
+                } else {
+                    resp.content_length().unwrap_or(0)
+                };
+                // Read in chunks: the body is tens of MB and the window shows how
+                // much has arrived and how fast, not just a bar that jumps at the end.
+                let mut body: Vec<u8> = Vec::with_capacity(total.min(64 * 1024 * 1024) as usize);
+                let mut buf = vec![0u8; 64 * 1024];
+                let mut meter = crate::transfer::RateMeter::default();
+                let started = Instant::now();
+                let mut rate = 0.0f64;
+                let mut last_emit = started - Duration::from_millis(500);
+                loop {
+                    // reqwest says only "error decoding response body"; the cause is in its sources.
+                    let n = resp.read(&mut buf).map_err(|e| with_causes(&e))?;
+                    if n == 0 {
+                        break;
+                    }
+                    body.extend_from_slice(&buf[..n]);
+                    let done = body.len() as u64;
+                    rate = meter.add(started.elapsed().as_secs_f64(), done);
+                    if last_emit.elapsed() >= Duration::from_millis(250) {
+                        last_emit = Instant::now();
+                        let frac = if total > 0 {
+                            (done as f64 / total as f64).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        crate::progress::emit_gui_progress_meta(
+                            progress_base + progress_span * frac * 0.95,
+                            "",
+                            serde_json::json!({
+                                "download": {
+                                    "done": done,
+                                    "total": total,
+                                    "rate": rate.round()
+                                }
+                            }),
+                        );
+                    }
+                }
+                let done = body.len() as u64;
+                crate::progress::emit_gui_progress_meta(
+                    progress_base + progress_span * 0.95,
+                    "",
+                    serde_json::json!({
+                        "download": {
+                            "done": done,
+                            "total": if total > 0 { total } else { done },
+                            "rate": rate.round()
+                        }
+                    }),
+                );
+                let text = String::from_utf8_lossy(&body).into_owned();
+                if text.is_empty() {
+                    return Err("Received invalid data from server".into());
+                }
+""",
+    "src/retrieve_data.rs: stream the Overpass body, reporting bytes and rate",
+)
+patch(
+    retrieve,
+    r"""                } else {
+                    360
+                };
+                // Every source tried moves the bar on (1% to 5%), so a run that
+                // is working through slow instances no longer looks stuck at 1%.
+                #[cfg(target_os = "android")]
+                emit_gui_progress_update(
+                    1.0 + 4.0 * (i as f64 / total.max(1) as f64),
+                    &format!(
+                        "Downloading data from source {}/{} ({})...",
+                        i + 1,
+                        total,
+                        url_host(url)
+                    ),
+                );
+                println!("Downloading from {url} with method {download_method}...");
+                let result = match download_method {
+                    "requests" => download_with_reqwest(url, &query, timeout_secs),
+                    "curl" => download_with_curl(url, &query).map_err(|e| e.into()),
+                    "wget" => download_with_wget(url, &query).map_err(|e| e.into()),
+                    _ => download_with_reqwest(url, &query, timeout_secs), // Default to requests
+                };
+
+                // A body that arrived is not yet an answer: parse it here so a
+""",
+    r"""                } else {
+                    360
+                };
+                let progress_base = 1.0 + 4.0 * (i as f64 / total.max(1) as f64);
+                let progress_span = 4.0 / total.max(1) as f64;
+                // Every source tried moves the bar on (1% to 5%), so a run that
+                // is working through slow instances no longer looks stuck at 1%.
+                #[cfg(target_os = "android")]
+                crate::progress::emit_gui_progress_meta(
+                    progress_base,
+                    &format!(
+                        "Downloading data from source {}/{} ({})...",
+                        i + 1,
+                        total,
+                        url_host(url)
+                    ),
+                    serde_json::json!({ "download": { "done": 0, "total": 0, "rate": 0 } }),
+                );
+                println!("Downloading from {url} with method {download_method}...");
+                let result = match download_method {
+                    "requests" => {
+                        download_with_reqwest(url, &query, timeout_secs, progress_base, progress_span)
+                    }
+                    "curl" => download_with_curl(url, &query).map_err(|e| e.into()),
+                    "wget" => download_with_wget(url, &query).map_err(|e| e.into()),
+                    // Default to requests
+                    _ => download_with_reqwest(url, &query, timeout_secs, progress_base, progress_span),
+                };
+
+                // A body that arrived is not yet an answer: parse it here so a
+""",
+    "src/retrieve_data.rs: hand each source its share of the bar",
+)
+patch(
+    osm_tiles_rs,
+    r"""use crate::coordinate_system::geographic::LLBBox;
+use crate::osm_parser::{OsmData, OsmElement, OsmMember};
+use crate::overture::pmtiles::{self, Archive, TILE_TYPE_UNKNOWN};
+use crate::progress::emit_gui_progress_update;
+use colored::Colorize;
+use rayon::prelude::*;
+use reqwest::blocking::Client;
+""",
+    r"""use crate::coordinate_system::geographic::LLBBox;
+use crate::osm_parser::{OsmData, OsmElement, OsmMember};
+use crate::overture::pmtiles::{self, Archive, TILE_TYPE_UNKNOWN};
+use crate::progress::{emit_gui_progress_meta, emit_gui_progress_update};
+use colored::Colorize;
+use rayon::prelude::*;
+use reqwest::blocking::Client;
+""",
+    "src/osm_tiles.rs: import the meta emit",
+)
+patch(
+    osm_tiles_rs,
+    r"""    let mut opened: Vec<Archive> = Vec::new();
+    // Only AOT2 archives hold whole relations; AOT1 ones are not searched for them.
+    let mut aot2: Vec<bool> = Vec::new();
+    for entry in manifest.archives.iter().filter(|a| a.covers(&cells, &bbox)) {
+        if !entry.file_is_safe() {
+            return Err(format!(
+                "archive index has an unusable name: {:?}",
+""",
+    r"""    let mut opened: Vec<Archive> = Vec::new();
+    // Only AOT2 archives hold whole relations; AOT1 ones are not searched for them.
+    let mut aot2: Vec<bool> = Vec::new();
+    let archives: Vec<&ArchiveEntry> = manifest
+        .archives
+        .iter()
+        .filter(|a| a.covers(&cells, &bbox))
+        .collect();
+    // The download is the first 4 % of the bar (1 % -> 5 %); each archive takes
+    // an equal share of it so the bar keeps moving between archives and tiles.
+    let archive_share = 4.0 / archives.len().max(1) as f64;
+    for entry in archives {
+        if !entry.file_is_safe() {
+            return Err(format!(
+                "archive index has an unusable name: {:?}",
+""",
+    "src/osm_tiles.rs: per-archive share of the download bar",
+)
+patch(
+    osm_tiles_rs,
+    r"""            }
+        }
+        let k = opened.len();
+        let mut is_aot2 = false;
+        let tiles_before = tiles_read;
+        // Fetched and decompressed in parallel: a large bbox is dozens of tiles, and serially
+""",
+    r"""            }
+        }
+        let k = opened.len();
+        // Stored bytes of this archive's tiles, for the window's "downloaded /
+        // total" line: each finished tile adds its stored length, so the two
+        // add up to the same figure.
+        let archive_total: u64 = located.iter().map(|(_, _, loc)| u64::from(loc.length)).sum();
+        let archive_base = 1.0 + archive_share * k as f64;
+        let archive_done = std::sync::atomic::AtomicU64::new(0);
+        // Start time, last report time and the rate meter, behind one lock.
+        let archive_clock = std::sync::Mutex::new((
+            std::time::Instant::now(),
+            std::time::Instant::now() - std::time::Duration::from_millis(500),
+            crate::transfer::RateMeter::default(),
+        ));
+        if archive_total > 0 {
+            emit_gui_progress_meta(
+                archive_base,
+                "",
+                serde_json::json!({
+                    "download": { "done": 0, "total": archive_total, "rate": 0 }
+                }),
+            );
+        }
+        let mut is_aot2 = false;
+        let tiles_before = tiles_read;
+        // Fetched and decompressed in parallel: a large bbox is dozens of tiles, and serially
+""",
+    "src/osm_tiles.rs: count this archive's stored bytes for the window",
+)
+patch(
+    osm_tiles_rs,
+    r"""                    let (on_wire, plain) = unpack(raw, &format!("tile {ZOOM}/{x}/{y}"))?;
+                    if plain.is_empty() {
+                        return Ok(None);
+                    }
+                    let tile = decode(&plain)?;
+                    Ok(Some((on_wire, plain.starts_with(b"AOT2"), tile)))
+""",
+    r"""                    let (on_wire, plain) = unpack(raw, &format!("tile {ZOOM}/{x}/{y}"))?;
+                    if plain.is_empty() {
+                        return Ok(None);
+                    }
+                    // Report the bytes arrived so far, at most every 250 ms so
+                    // the window is not flooded while a batch runs.
+                    if archive_total > 0 {
+                        let done = archive_done
+                            .fetch_add(u64::from(loc.length), std::sync::atomic::Ordering::Relaxed)
+                            + u64::from(loc.length);
+                        let rate = {
+                            let mut clock = archive_clock.lock().unwrap_or_else(|e| e.into_inner());
+                            if clock.1.elapsed() >= std::time::Duration::from_millis(250) {
+                                clock.1 = std::time::Instant::now();
+                                let t = clock.0.elapsed().as_secs_f64();
+                                Some(clock.2.add(t, done))
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(rate) = rate {
+                            let frac = (done as f64 / archive_total as f64).clamp(0.0, 1.0);
+                            emit_gui_progress_meta(
+                                archive_base + archive_share * frac * 0.95,
+                                "",
+                                serde_json::json!({
+                                    "download": {
+                                        "done": done,
+                                        "total": archive_total,
+                                        "rate": rate.round()
+                                    }
+                                }),
+                            );
+                        }
+                    }
+                    let tile = decode(&plain)?;
+                    Ok(Some((on_wire, plain.starts_with(b"AOT2"), tile)))
+""",
+    "src/osm_tiles.rs: report bytes and rate as tiles arrive",
+)
+patch(
+    osm_tiles_rs,
+    r"""                absorb(tile, &mut collected);
+                tiles_read += 1;
+            }
+        }
+        if tiles_read > tiles_before {
+            let date = entry
+""",
+    r"""                absorb(tile, &mut collected);
+                tiles_read += 1;
+            }
+        }
+        // The last tile may have come in under the 250 ms gate; close the line
+        // with the full count so the window shows the transfer finished.
+        if archive_total > 0 {
+            let rate = {
+                let mut clock = archive_clock.lock().unwrap_or_else(|e| e.into_inner());
+                let t = clock.0.elapsed().as_secs_f64();
+                clock.2.add(t, archive_total)
+            };
+            emit_gui_progress_meta(
+                archive_base + archive_share * 0.95,
+                "",
+                serde_json::json!({
+                    "download": {
+                        "done": archive_total,
+                        "total": archive_total,
+                        "rate": rate.round()
+                    }
+                }),
+            );
+        }
+        if tiles_read > tiles_before {
+            let date = entry
+""",
+    "src/osm_tiles.rs: close the transfer line with the full count",
+)
+patch(
+    data_processing_rs,
+    r"""    ProcessedNode, ProcessedRelation, ProcessedWay,
+};
+use crate::progress::{
+    emit_gui_progress_update, emit_gui_progress_update_ex, emit_map_preview_ready,
+    emit_show_in_folder, MESSAGE_ONLY,
+};
+#[cfg(feature = "gui")]
+use crate::telemetry::{send_log, LogLevel};
+""",
+    r"""    ProcessedNode, ProcessedRelation, ProcessedWay,
+};
+use crate::progress::{
+    emit_gui_progress_meta, emit_gui_progress_meta_ex, emit_gui_progress_update,
+    emit_gui_progress_update_ex, emit_map_preview_ready, emit_show_in_folder, MESSAGE_ONLY,
+};
+#[cfg(feature = "gui")]
+use crate::telemetry::{send_log, LogLevel};
+""",
+    "src/data_processing.rs: import the meta emits",
+)
+patch(
+    data_processing_rs,
+    r"""
+            let tile_road_overrides = tile_editor.take_road_surface_overrides();
+
+            // Emit on whole-percent steps only; the monotonic clamp
+            // reconciles these with the merge-side emits.
+            let placed = tiles_placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if (placed * 50 / total_tiles) != ((placed - 1) * 50 / total_tiles) {
+                let pct = 20.0 + (placed as f64 / total_tiles as f64) * 50.0;
+                emit_gui_progress_update_ex(pct, "Generating area...", eviction_active);
+            }
+
+            (
+                tile_idx,
+""",
+    r"""
+            let tile_road_overrides = tile_editor.take_road_surface_overrides();
+
+            // Every tile carries its count, so the window shows "done / total"
+            // and a rate; the monotonic clamp keeps the bar from moving back.
+            let placed = tiles_placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let pct = 20.0 + (placed as f64 / total_tiles as f64) * 50.0;
+            emit_gui_progress_meta_ex(
+                pct,
+                "Generating area...",
+                Some(eviction_active),
+                serde_json::json!({ "area": { "done": placed, "total": total_tiles } }),
+            );
+
+            (
+                tile_idx,
+""",
+    "src/data_processing.rs: report tiles placed / total in the area build",
+)
+patch(
+    data_processing_rs,
+    r"""            }
+            current_progress_prcs += progress_increment_prcs;
+            if (current_progress_prcs - last_emitted_progress).abs() > 0.25 {
+                emit_gui_progress_update(current_progress_prcs, "");
+                last_emitted_progress = current_progress_prcs;
+            }
+
+""",
+    r"""            }
+            current_progress_prcs += progress_increment_prcs;
+            if (current_progress_prcs - last_emitted_progress).abs() > 0.25 {
+                emit_gui_progress_meta(
+                    current_progress_prcs,
+                    "",
+                    serde_json::json!({
+                        "elements": { "done": index + 1, "total": elements_count }
+                    }),
+                );
+                last_emitted_progress = current_progress_prcs;
+            }
+
+""",
+    "src/data_processing.rs: report elements processed / total on the sequential path",
+)
+patch(
+    ground_generation_rs,
+    r"""use crate::ground::Ground;
+use crate::ground_decoration::{LOOSE_PLANTS, STACKED_PLANT_PARTS, WOOD};
+use crate::land_cover;
+use crate::progress::emit_gui_progress_update;
+use crate::terrain_surface;
+use crate::world_editor::WorldEditor;
+use crate::world_editor::{min_y, terrain_floor_y};
+""",
+    r"""use crate::ground::Ground;
+use crate::ground_decoration::{LOOSE_PLANTS, STACKED_PLANT_PARTS, WOOD};
+use crate::land_cover;
+use crate::progress::{emit_gui_progress_meta, emit_gui_progress_update};
+use crate::terrain_surface;
+use crate::world_editor::WorldEditor;
+use crate::world_editor::{min_y, terrain_floor_y};
+""",
+    "src/ground_generation.rs: import the meta emit",
+)
+patch(
+    ground_generation_rs,
+    r"""                    if show_progress {
+                        gui_progress_grnd += progress_increment_grnd;
+                        if (gui_progress_grnd - last_emitted_progress).abs() > 0.25 {
+                            emit_gui_progress_update(gui_progress_grnd, "");
+                            last_emitted_progress = gui_progress_grnd;
+                        }
+                    }
+""",
+    r"""                    if show_progress {
+                        gui_progress_grnd += progress_increment_grnd;
+                        if (gui_progress_grnd - last_emitted_progress).abs() > 0.25 {
+                            emit_gui_progress_meta(
+                                gui_progress_grnd,
+                                "",
+                                serde_json::json!({
+                                    "ground": { "done": block_counter, "total": total_blocks }
+                                }),
+                            );
+                            last_emitted_progress = gui_progress_grnd;
+                        }
+                    }
+""",
+    "src/ground_generation.rs: report columns done / total in the ground pass",
+)
+patch(
+    java_editor_rs,
+    r"""use super::common::{Chunk, ChunkToModify, Section};
+use super::WorldEditor;
+use crate::block_definitions::Block;
+use crate::progress::emit_gui_progress_update;
+use colored::Colorize;
+use fastanvil::Region;
+use fastnbt::{ByteArray, LongArray, Value};
+""",
+    r"""use super::common::{Chunk, ChunkToModify, Section};
+use super::WorldEditor;
+use crate::block_definitions::Block;
+use crate::progress::{emit_gui_progress_meta, emit_gui_progress_update};
+use colored::Colorize;
+use fastanvil::Region;
+use fastnbt::{ByteArray, LongArray, Value};
+""",
+    "src/world_editor/java.rs: import the meta emit",
+)
+patch(
+    java_editor_rs,
+    r"""                let update_interval = (total_regions / 10).max(1);
+                if regions_done.is_multiple_of(update_interval) || regions_done == total_regions {
+                    let progress = 90.0 + (regions_done as f64 / total_regions as f64) * 7.0;
+                    emit_gui_progress_update(progress, "Saving world...");
+                }
+
+                save_pb.inc(1);
+""",
+    r"""                let update_interval = (total_regions / 10).max(1);
+                if regions_done.is_multiple_of(update_interval) || regions_done == total_regions {
+                    let progress = 90.0 + (regions_done as f64 / total_regions as f64) * 7.0;
+                    emit_gui_progress_meta(
+                        progress,
+                        "Saving world...",
+                        serde_json::json!({
+                            "save": { "done": regions_done, "total": total_regions }
+                        }),
+                    );
+                }
+
+                save_pb.inc(1);
+""",
+    "src/world_editor/java.rs: report regions saved / total",
+)
+patch(
+    bedrock_editor_rs,
+    r"""use crate::coordinate_system::cartesian::XZBBox;
+use crate::coordinate_system::geographic::LLBBox;
+use crate::ground::Ground;
+use crate::progress::emit_gui_progress_update;
+use crate::world_utils::{check_disk_space, estimated_world_bytes, WorldSizeOptions};
+
+use byteorder::{LittleEndian, WriteBytesExt};
+""",
+    r"""use crate::coordinate_system::cartesian::XZBBox;
+use crate::coordinate_system::geographic::LLBBox;
+use crate::ground::Ground;
+use crate::progress::{emit_gui_progress_meta, emit_gui_progress_update};
+use crate::world_utils::{check_disk_space, estimated_world_bytes, WorldSizeOptions};
+
+use byteorder::{LittleEndian, WriteBytesExt};
+""",
+    "src/world_editor/bedrock.rs: import the meta emit",
+)
+patch(
+    bedrock_editor_rs,
+    r"""        // Two threads may emit out of order; the emitter never lets the bar move back.
+        let step = (self.total / 200).max(1);
+        if done.is_multiple_of(step) || done == self.total {
+            emit_gui_progress_update(92.0 + done as f64 / self.total as f64 * 5.0, "");
+        }
+    }
+}
+""",
+    r"""        // Two threads may emit out of order; the emitter never lets the bar move back.
+        let step = (self.total / 200).max(1);
+        if done.is_multiple_of(step) || done == self.total {
+            emit_gui_progress_meta(
+                92.0 + done as f64 / self.total as f64 * 5.0,
+                "",
+                serde_json::json!({
+                    "chunks": { "done": done, "total": self.total }
+                }),
+            );
+        }
+    }
+}
+""",
+    "src/world_editor/bedrock.rs: report chunks written / total",
+)
+patch(
+    lib_rs,
+    r"""        crate::progress_json::progress(progress, message);
+    }
+    pub fn emit_gui_progress_update_ex(progress: f64, message: &str, _streaming: bool) {
+        crate::progress_json::progress(progress, message);
+    }
+    pub fn emit_gui_piece(_piece: &serde_json::Value) {}
+""",
+    r"""        crate::progress_json::progress(progress, message);
+    }
+    pub fn emit_gui_progress_update_ex(progress: f64, message: &str, _streaming: bool) {
+        crate::progress_json::progress(progress, message);
+    }
+    /// Mirrors the GUI module's meta emit; the JSON stream keeps the plain records.
+    pub fn emit_gui_progress_meta(progress: f64, message: &str, _meta: serde_json::Value) {
+        crate::progress_json::progress(progress, message);
+    }
+    pub fn emit_gui_progress_meta_ex(
+        progress: f64,
+        message: &str,
+        _streaming: Option<bool>,
+        _meta: serde_json::Value,
+    ) {
+        crate::progress_json::progress(progress, message);
+    }
+    pub fn emit_gui_piece(_piece: &serde_json::Value) {}
+""",
+    "src/lib.rs: the no-GUI progress stub mirrors the meta emits",
+)
+patch(
+    index_html,
+    r"""                <span id="progress-eta" class="progress-eta-overlay" dir="ltr"><span class="eta-on" aria-hidden="true"></span><span class="eta-off"></span></span>
+              </div>
+            </div>
+            <div id="progress-stats" class="progress-stats">
+              <span id="progress-elapsed"></span>
+              <span id="progress-remaining"></span>
+""",
+    r"""                <span id="progress-eta" class="progress-eta-overlay" dir="ltr"><span class="eta-on" aria-hidden="true"></span><span class="eta-off"></span></span>
+              </div>
+            </div>
+            <div id="progress-facts" class="progress-facts" hidden></div>
+            <div id="progress-stats" class="progress-stats">
+              <span id="progress-elapsed"></span>
+              <span id="progress-remaining"></span>
+""",
+    "gui/index.html: the counters row under the bar",
+)
+patch(
+    gui_css,
+    r"""  to { background-position: 22.627px 0; }
+}
+
+/* Elapsed time, estimated time left and the current step, under the bar. */
+.progress-stats {
+  display: flex;
+""",
+    r"""  to { background-position: 22.627px 0; }
+}
+
+/* The engine's counters (downloaded / total bytes and rate; tiles, columns or
+   regions done / total and rate) sit between the bar and the stats line. */
+.progress-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.progress-facts[hidden] {
+  display: none;
+}
+
+.progress-fact {
+  min-width: 0;
+  padding: 5px 7px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  text-align: left;
+}
+
+.progress-fact-label {
+  display: block;
+  font-size: 0.6em;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: #aeb9c6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress-fact-value {
+  display: block;
+  font-size: 0.92em;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress-fact.is-rate .progress-fact-value {
+  color: #ffd65c;
+}
+
+/* Elapsed time, estimated time left and the current step, under the bar. */
+.progress-stats {
+  display: flex;
+""",
+    "gui/css/styles.css: counter tiles",
+)
+patch(
+    gui_css,
+    r"""#progress-step {
+  color: #ffd65c;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+""",
+    r"""#progress-step {
+  color: #ffd65c;
+  font-weight: 600;
+}
+
+/* A phone has the controls in a ~130 px column: the progress panel would be
+   squeezed there, so a run's panel docks to the bottom of the screen at full
+   width, with larger numbers. A finished run keeps it until the next Start. */
+@media (max-width: 640px) {
+  .progress-section[data-state="running"],
+  .progress-section[data-state="done"],
+  .progress-section[data-state="error"],
+  .progress-section[data-state="stopped"] {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: 10px;
+    z-index: 70;
+    width: auto;
+    max-height: 66vh;
+    overflow-y: auto;
+    margin: 0;
+    padding: 14px 15px 12px;
+    border-width: 2px;
+    border-color: #5d6673;
+    border-radius: 16px;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
+  }
+
+  .progress-section .progress-head {
+    min-height: 30px;
+    margin-bottom: 6px;
+  }
+
+  .progress-section .progress-stage {
+    font-size: 0.92em;
+    padding: 3px 12px;
+  }
+
+  .progress-section #progress-detail {
+    font-size: 2em;
+  }
+
+  .progress-section .progress-info-text {
+    font-size: 1em;
+    margin-bottom: 8px;
+  }
+
+  .progress-section .progress-bar-container {
+    height: 26px;
+    border-radius: 13px;
+  }
+
+  .progress-section .progress-bar {
+    border-radius: 12px;
+  }
+
+  .progress-section .progress-eta-overlay {
+    font-size: 0.8em;
+  }
+
+  .progress-section .progress-facts {
+    gap: 7px;
+    margin-top: 10px;
+  }
+
+  .progress-section .progress-fact {
+    padding: 7px 9px 8px;
+    border-radius: 9px;
+  }
+
+  .progress-section .progress-fact-label {
+    font-size: 0.68em;
+  }
+
+  .progress-section .progress-fact-value {
+    font-size: 1.02em;
+  }
+
+  .progress-section .progress-stats {
+    font-size: 0.82em;
+    margin-top: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+""",
+    "gui/css/styles.css: dock the run panel full-width on a phone",
+)
+patch(
+    progress_js,
+    r"""// Detailed generation progress: a phase badge, the current step and the elapsed
+// and estimated remaining time around the main progress bar. Self-contained:
+// it only listens to `progress-update` (and to the Start button) and writes to
+// its own elements, so it never fights main.js over the bar, the ETA or the
+// status line.
+
+import { t } from './meld-features.js';
+
+const $ = (id) => document.getElementById(id);
+
+// Where each stage of the run sits on the monotonic 0-100% bar (see progress.rs).
+const PHASES = [
+  { hi: 10, key: 'progress_phase_download', fallback: 'Downloading data' },
+  { hi: 20, key: 'progress_phase_prepare', fallback: 'Preparing data' },
+  { hi: 70, key: 'progress_phase_area', fallback: 'Generating area' },
+  { hi: 90, key: 'progress_phase_ground', fallback: 'Generating ground' },
+  { hi: 97, key: 'progress_phase_save', fallback: 'Saving world' },
+  { hi: Infinity, key: 'progress_phase_finalize', fallback: 'Finalizing' },
+];
+
+let state = 'idle'; // idle | running | done | error | stopped
+let progress = 0;
+let stage = null;
+let step = '';
+let startedAt = 0;
+let endedAt = 0;
+let pendingStart = 0;
+let timer = null;
+
+function phaseFor(p) {
+  for (const phase of PHASES) {
+    if (p < phase.hi) return phase;
+  }
+  return PHASES[PHASES.length - 1];
+}
+
+function formatDuration(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  const ss = String(s).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+// main.js writes the countdown into #progress-eta ("1m 5s", "45s", "2h 3m");
+// read it back so the stats line can say it in the window's language.
+function etaSeconds() {
+  const off = document.querySelector('#progress-eta .eta-off');
+  const text = off ? off.textContent.trim() : '';
+  if (!text) return null;
+  const m = /^(?:(\d+)h )?(?:(\d+)m )?(?:(\d+)s)?$/.exec(text);
+  if (!m) return null;
+  const total = Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+  return total > 0 ? total : null;
+}
+
+function stepFor(message) {
+  let m = /^Downloading data from source (\d+)\/(\d+) \(([^)]+)\)/.exec(message);
+  if (m) return t('progress_step_source', 'Source {i}/{n} · {host}', { i: m[1], n: m[2], host: m[3] });
+  m = /^Building pieces\.\.\. (\d+)\/(\d+)/.exec(message);
+  if (m) return t('progress_step_cells', 'Cells {done}/{total}', { done: m[1], total: m[2] });
+  m = /^Facades: .+ (\d+)\/(\d+)/.exec(message);
+  if (m) return t('progress_step_fine', 'Step {done}/{total}', { done: m[1], total: m[2] });
+  return '';
+}
+
+function renderTimes() {
+  const elapsedEl = $('progress-elapsed');
+  if (elapsedEl) {
+    if (state === 'idle' || !startedAt) {
+      elapsedEl.textContent = '';
+    } else {
+      const end = endedAt || performance.now();
+      elapsedEl.textContent = t('progress_elapsed', 'Elapsed {time}', {
+        time: formatDuration((end - startedAt) / 1000),
+      });
+    }
+  }
+  const remainingEl = $('progress-remaining');
+  if (remainingEl) {
+    const eta = state === 'running' ? etaSeconds() : null;
+    remainingEl.textContent =
+      eta == null
+        ? ''
+        : t('progress_remaining', 'About {time} left', { time: formatDuration(eta) });
+  }
+}
+
+function render() {
+  const section = document.querySelector('.progress-section');
+  if (section) section.dataset.state = state;
+
+  const badge = $('progress-stage');
+  if (badge) {
+    let text = '';
+    if (state === 'done') text = t('progress_phase_done', 'Done');
+    else if (state === 'error') text = t('progress_phase_error', 'Error');
+    else if (state === 'stopped') text = t('progress_phase_stopped', 'Stopped');
+    else if (state === 'running' && stage) text = t(stage.key, stage.fallback);
+    badge.textContent = text;
+    badge.hidden = !text;
+  }
+
+  const stepEl = $('progress-step');
+  if (stepEl) {
+    stepEl.textContent = step;
+    stepEl.title = step;
+  }
+
+  renderTimes();
+}
+
+function stopTimer() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+function startTimer() {
+  if (timer) return;
+  timer = setInterval(renderTimes, 500);
+}
+
+function begin() {
+  const now = performance.now();
+  state = 'running';
+  // The click is when the user's wait started: the first event can be a while later.
+  startedAt = pendingStart && now - pendingStart < 10 * 60 * 1000 ? pendingStart : now;
+  endedAt = 0;
+  pendingStart = 0;
+  startTimer();
+}
+
+function finish(next) {
+  if (!startedAt) startedAt = pendingStart || performance.now();
+  state = next;
+  endedAt = performance.now();
+  if (next === 'done') progress = 100;
+  if (next === 'error') progress = 0;
+  stage = phaseFor(progress);
+  step = '';
+  stopTimer();
+  render();
+}
+
+function clearRun() {
+  state = 'idle';
+  progress = 0;
+  stage = null;
+  step = '';
+  startedAt = 0;
+  endedAt = 0;
+  stopTimer();
+}
+
+function onProgress(payload) {
+  if (!payload || typeof payload !== 'object' || payload.piece) return;
+  const p = typeof payload.progress === 'number' ? payload.progress : -1;
+  const message = typeof payload.message === 'string' ? payload.message : '';
+
+  const ending = /^Done!/.test(message)
+    ? 'done'
+    : /^Error!/.test(message)
+      ? 'error'
+      : /^(Stopped\.|The retried cells are built)/.test(message)
+        ? 'stopped'
+        : null;
+  if (ending) {
+    finish(ending);
+    return;
+  }
+
+  // A leftover end state gives way to the first event of a new run.
+  if (state !== 'running' && state !== 'idle' && (p > 0 || message)) clearRun();
+
+  if (p > 0) {
+    if (state !== 'running') begin();
+    if (p >= progress) progress = p; // the bar only moves forward
+    stage = phaseFor(progress);
+  } else if (message && state !== 'running') {
+    // The probe stage only carries a message (progress = -1).
+    begin();
+    if (!stage) stage = phaseFor(progress);
+  }
+
+  step = stepFor(message);
+  render();
+}
+
+function onClickStart() {
+  pendingStart = performance.now();
+  clearRun();
+  render();
+}
+
+function init() {
+  const button = $('start-button');
+  if (button) button.addEventListener('click', onClickStart, { capture: true, passive: true });
+
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.event && typeof tauri.event.listen === 'function') {
+    tauri.event.listen('progress-update', (event) => {
+      try {
+        onProgress(event && event.payload);
+      } catch (err) {
+        console.error('progress-ui:', err);
+      }
+    });
+  }
+  render();
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
+""",
+    r"""// Detailed generation progress: a phase badge, the current step and the elapsed
+// and estimated remaining time around the main progress bar, plus the counters
+// the engine sends in `meta` (downloaded / total bytes and rate; tiles, columns
+// or regions done / total and rate). Self-contained: it only listens to
+// `progress-update` (and to the Start button) and writes to its own elements,
+// so it never fights main.js over the bar, the ETA or the status line.
+
+import { t } from './meld-features.js';
+
+const $ = (id) => document.getElementById(id);
+
+// Where each stage of the run sits on the monotonic 0-100% bar (see progress.rs).
+const PHASES = [
+  { hi: 10, key: 'progress_phase_download', fallback: 'Downloading data' },
+  { hi: 20, key: 'progress_phase_prepare', fallback: 'Preparing data' },
+  { hi: 70, key: 'progress_phase_area', fallback: 'Generating area' },
+  { hi: 90, key: 'progress_phase_ground', fallback: 'Generating ground' },
+  { hi: 97, key: 'progress_phase_save', fallback: 'Saving world' },
+  { hi: Infinity, key: 'progress_phase_finalize', fallback: 'Finalizing' },
+];
+
+// The counters the engine reports with `meta` (see progress.rs): the label key
+// and the unit whose locale keys say "{done} / {total} <unit>" and the rate.
+const COUNTERS = {
+  download: { label: 'progress_fact_downloaded', fallback: 'Downloaded' },
+  area: { label: 'progress_fact_generated', fallback: 'Built', unit: 'tiles' },
+  elements: { label: 'progress_fact_processed', fallback: 'Processed', unit: 'elements' },
+  ground: { label: 'progress_fact_generated', fallback: 'Built', unit: 'columns' },
+  save: { label: 'progress_fact_saved', fallback: 'Saved', unit: 'regions' },
+  chunks: { label: 'progress_fact_written', fallback: 'Written', unit: 'chunks' },
+};
+
+// Which phase badge a set of counters belongs to: the counters go when the run
+// moves on to a stage they do not describe.
+const COUNTER_PHASE = {
+  download: 'progress_phase_download',
+  area: 'progress_phase_area',
+  elements: 'progress_phase_area',
+  ground: 'progress_phase_ground',
+  save: 'progress_phase_save',
+  chunks: 'progress_phase_save',
+};
+
+let state = 'idle'; // idle | running | done | error | stopped
+let progress = 0;
+let stage = null;
+let step = '';
+let startedAt = 0;
+let endedAt = 0;
+let pendingStart = 0;
+let timer = null;
+let facts = null; // { kind, done, total, rate } from `meta`
+let samples = []; // (ms, done) of the current pass, for counters without a rate
+
+function phaseFor(p) {
+  for (const phase of PHASES) {
+    if (p < phase.hi) return phase;
+  }
+  return PHASES[PHASES.length - 1];
+}
+
+function formatDuration(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  const ss = String(s).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function formatInt(n) {
+  const v = Math.max(0, Math.round(Number(n) || 0));
+  try {
+    return v.toLocaleString();
+  } catch {
+    return String(v);
+  }
+}
+
+function formatRate(n) {
+  const v = Math.max(0, Number(n) || 0);
+  if (v > 0 && v < 0.1) return v.toFixed(2);
+  if (v < 10) return v.toFixed(1);
+  return formatInt(v);
+}
+
+function formatBytes(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  const digits = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  return `${v.toFixed(digits)} ${units[i]}`;
+}
+
+// Counters without a rate of their own: items a second over the last five
+// seconds. A count that goes down starts a new pass.
+function rateFromSamples(done) {
+  const now = performance.now();
+  if (samples.length && done < samples[samples.length - 1][1]) samples = [];
+  samples.push([now, done]);
+  while (samples.length > 2 && samples[1][0] <= now - 5000) samples.shift();
+  const [t0, d0] = samples[0];
+  const dt = (now - t0) / 1000;
+  return dt >= 0.2 ? Math.max(0, (done - d0) / dt) : 0;
+}
+
+// main.js writes the countdown into #progress-eta ("1m 5s", "45s", "2h 3m");
+// read it back so the stats line can say it in the window's language.
+function etaSeconds() {
+  const off = document.querySelector('#progress-eta .eta-off');
+  const text = off ? off.textContent.trim() : '';
+  if (!text) return null;
+  const m = /^(?:(\d+)h )?(?:(\d+)m )?(?:(\d+)s)?$/.exec(text);
+  if (!m) return null;
+  const total = Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+  return total > 0 ? total : null;
+}
+
+function stepFor(message) {
+  let m = /^Downloading data from source (\d+)\/(\d+) \(([^)]+)\)/.exec(message);
+  if (m) return t('progress_step_source', 'Source {i}/{n} · {host}', { i: m[1], n: m[2], host: m[3] });
+  m = /^Building pieces\.\.\. (\d+)\/(\d+)/.exec(message);
+  if (m) return t('progress_step_cells', 'Cells {done}/{total}', { done: m[1], total: m[2] });
+  m = /^Facades: .+ (\d+)\/(\d+)/.exec(message);
+  if (m) return t('progress_step_fine', 'Step {done}/{total}', { done: m[1], total: m[2] });
+  return '';
+}
+
+// The counter the engine put in this event, if any.
+function readMeta(meta) {
+  if (!meta || typeof meta !== 'object') return null;
+  for (const kind of Object.keys(COUNTERS)) {
+    const m = meta[kind];
+    if (m && typeof m === 'object') {
+      return {
+        kind,
+        done: Math.max(0, Number(m.done) || 0),
+        total: Math.max(0, Number(m.total) || 0),
+        rate: Math.max(0, Number(m.rate) || 0),
+      };
+    }
+  }
+  return null;
+}
+
+// A counter belongs to the stage its message names; anything else means the
+// run has moved on.
+function messageFitsFacts(kind, message) {
+  if (/^(Checking OSM data sources|Downloading data)/.test(message)) return kind === 'download';
+  if (/^Generating area/.test(message)) return kind === 'area' || kind === 'elements';
+  if (/^Generating ground/.test(message)) return kind === 'ground';
+  if (/^Saving (world|Bedrock world|Hytale world)/.test(message)) return kind === 'save' || kind === 'chunks';
+  return false;
+}
+
+function factBlock(label, value, isRate) {
+  const box = document.createElement('div');
+  box.className = `progress-fact${isRate ? ' is-rate' : ''}`;
+  const head = document.createElement('span');
+  head.className = 'progress-fact-label';
+  head.textContent = label;
+  const num = document.createElement('span');
+  num.className = 'progress-fact-value';
+  num.textContent = value;
+  num.title = value;
+  box.append(head, num);
+  return box;
+}
+
+function renderFacts() {
+  const el = $('progress-facts');
+  if (!el) return;
+  if (!facts || state === 'idle') {
+    el.hidden = true;
+    el.replaceChildren();
+    return;
+  }
+  const spec = COUNTERS[facts.kind];
+  const blocks = [];
+  if (facts.kind === 'download') {
+    blocks.push(factBlock(t(spec.label, spec.fallback), formatBytes(facts.done), false));
+    if (facts.total > 0) {
+      blocks.push(factBlock(t('progress_fact_total', 'Total size'), formatBytes(facts.total), false));
+    }
+    if (facts.rate > 0) {
+      blocks.push(factBlock(t('progress_fact_speed', 'Speed'), `${formatBytes(facts.rate)}/s`, true));
+    }
+  } else {
+    const singular = {
+      tiles: 'blocks',
+      elements: 'elements',
+      columns: 'columns',
+      regions: 'regions',
+      chunks: 'chunks',
+    }[spec.unit];
+    const countText =
+      facts.total > 0
+        ? t(`progress_count_${spec.unit}`, `{done} / {total} ${singular}`, {
+            done: formatInt(facts.done),
+            total: formatInt(facts.total),
+          })
+        : formatInt(facts.done);
+    blocks.push(factBlock(t(spec.label, spec.fallback), countText, false));
+    if (facts.rate > 0) {
+      const rateText = t(`progress_rate_${spec.unit}`, `{rate} ${singular}/s`, {
+        rate: formatRate(facts.rate),
+      });
+      blocks.push(factBlock(t('progress_fact_speed', 'Speed'), rateText, true));
+    }
+  }
+  el.style.gridTemplateColumns = `repeat(${blocks.length}, minmax(0, 1fr))`;
+  el.replaceChildren(...blocks);
+  el.hidden = false;
+}
+
+function renderTimes() {
+  const elapsedEl = $('progress-elapsed');
+  if (elapsedEl) {
+    if (state === 'idle' || !startedAt) {
+      elapsedEl.textContent = '';
+    } else {
+      const end = endedAt || performance.now();
+      elapsedEl.textContent = t('progress_elapsed', 'Elapsed {time}', {
+        time: formatDuration((end - startedAt) / 1000),
+      });
+    }
+  }
+  const remainingEl = $('progress-remaining');
+  if (remainingEl) {
+    const eta = state === 'running' ? etaSeconds() : null;
+    remainingEl.textContent =
+      eta == null
+        ? ''
+        : t('progress_remaining', 'About {time} left', { time: formatDuration(eta) });
+  }
+}
+
+function render() {
+  const section = document.querySelector('.progress-section');
+  if (section) section.dataset.state = state;
+
+  const badge = $('progress-stage');
+  if (badge) {
+    let text = '';
+    if (state === 'done') text = t('progress_phase_done', 'Done');
+    else if (state === 'error') text = t('progress_phase_error', 'Error');
+    else if (state === 'stopped') text = t('progress_phase_stopped', 'Stopped');
+    else if (state === 'running' && stage) text = t(stage.key, stage.fallback);
+    badge.textContent = text;
+    badge.hidden = !text;
+  }
+
+  const stepEl = $('progress-step');
+  if (stepEl) {
+    stepEl.textContent = step;
+    stepEl.title = step;
+  }
+
+  renderTimes();
+  renderFacts();
+}
+
+function stopTimer() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+function startTimer() {
+  if (timer) return;
+  timer = setInterval(() => {
+    renderTimes();
+    // A sampled rate cools down while nothing arrives.
+    if (state === 'running' && facts && facts.kind !== 'download') {
+      facts.rate = rateFromSamples(facts.done);
+      renderFacts();
+    }
+  }, 500);
+}
+
+function begin() {
+  const now = performance.now();
+  state = 'running';
+  // The click is when the user's wait started: the first event can be a while later.
+  startedAt = pendingStart && now - pendingStart < 10 * 60 * 1000 ? pendingStart : now;
+  endedAt = 0;
+  pendingStart = 0;
+  startTimer();
+}
+
+function finish(next) {
+  if (!startedAt) startedAt = pendingStart || performance.now();
+  state = next;
+  endedAt = performance.now();
+  if (next === 'done') progress = 100;
+  if (next === 'error') progress = 0;
+  stage = phaseFor(progress);
+  step = '';
+  stopTimer();
+  render();
+}
+
+function clearRun() {
+  state = 'idle';
+  progress = 0;
+  stage = null;
+  step = '';
+  startedAt = 0;
+  endedAt = 0;
+  facts = null;
+  samples = [];
+  stopTimer();
+}
+
+function onProgress(payload) {
+  if (!payload || typeof payload !== 'object' || payload.piece) return;
+  const p = typeof payload.progress === 'number' ? payload.progress : -1;
+  const message = typeof payload.message === 'string' ? payload.message : '';
+
+  const ending = /^Done!/.test(message)
+    ? 'done'
+    : /^Error!/.test(message)
+      ? 'error'
+      : /^(Stopped\.|The retried cells are built)/.test(message)
+        ? 'stopped'
+        : null;
+  if (ending) {
+    finish(ending);
+    return;
+  }
+
+  // A leftover end state gives way to the first event of a new run.
+  if (state !== 'running' && state !== 'idle' && (p > 0 || message)) clearRun();
+
+  if (p > 0) {
+    if (state !== 'running') begin();
+    if (p >= progress) progress = p; // the bar only moves forward
+    stage = phaseFor(progress);
+  } else if (message && state !== 'running') {
+    // The probe stage only carries a message (progress = -1).
+    begin();
+    if (!stage) stage = phaseFor(progress);
+  }
+
+  const nextFacts = readMeta(payload.meta);
+  if (nextFacts) {
+    if (!facts || facts.kind !== nextFacts.kind) samples = [];
+    // Downloads carry their byte rate from the engine; the build passes are
+    // timed here, from the counts as they arrive.
+    if (nextFacts.kind !== 'download' && !nextFacts.rate) {
+      nextFacts.rate = rateFromSamples(nextFacts.done);
+    }
+    facts = nextFacts;
+  } else if (facts) {
+    if (message && !messageFitsFacts(facts.kind, message)) {
+      facts = null;
+      samples = [];
+    } else if (stage && COUNTER_PHASE[facts.kind] && COUNTER_PHASE[facts.kind] !== stage.key) {
+      facts = null;
+      samples = [];
+    }
+  }
+
+  // Only a message names a new step; a counter-only event leaves the step alone.
+  if (message) step = stepFor(message);
+  render();
+}
+
+function onClickStart() {
+  pendingStart = performance.now();
+  clearRun();
+  render();
+}
+
+function init() {
+  const button = $('start-button');
+  if (button) button.addEventListener('click', onClickStart, { capture: true, passive: true });
+
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.event && typeof tauri.event.listen === 'function') {
+    tauri.event.listen('progress-update', (event) => {
+      try {
+        onProgress(event && event.payload);
+      } catch (err) {
+        console.error('progress-ui:', err);
+      }
+    });
+  }
+  render();
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
+""",
+    "gui/js/progress-ui.js: counter tiles, rates and stage matching",
+)
+patch(
+    locale,
+    r"""  "progress_msg_caves": "正在雕刻洞穴…",
+  "progress_msg_ores": "正在生成矿脉…",
+  "progress_msg_done": "生成完成！",
+  "progress_msg_archive_ready": "本地缓存已就绪。"
+}
+""",
+    r"""  "progress_msg_caves": "正在雕刻洞穴…",
+  "progress_msg_ores": "正在生成矿脉…",
+  "progress_msg_done": "生成完成！",
+  "progress_msg_archive_ready": "本地缓存已就绪。",
+  "progress_fact_downloaded": "已下载",
+  "progress_fact_total": "总大小",
+  "progress_fact_speed": "速度",
+  "progress_fact_generated": "已生成",
+  "progress_fact_processed": "已处理",
+  "progress_fact_saved": "已保存",
+  "progress_fact_written": "已写入",
+  "progress_count_tiles": "{done} / {total} 块",
+  "progress_count_elements": "{done} / {total} 个元素",
+  "progress_count_columns": "{done} / {total} 列",
+  "progress_count_regions": "{done} / {total} 个区域",
+  "progress_count_chunks": "{done} / {total} 个区块",
+  "progress_rate_tiles": "{rate} 块/秒",
+  "progress_rate_elements": "{rate} 个/秒",
+  "progress_rate_columns": "{rate} 列/秒",
+  "progress_rate_regions": "{rate} 个/秒",
+  "progress_rate_chunks": "{rate} 个/秒"
+}
+""",
+    "locales/zh-CN.json: counter labels, counts and rates",
+)
+patch(
+    locale_en,
+    r"""  "progress_msg_caves": "Carving caves…",
+  "progress_msg_ores": "Sprinkling ore veins…",
+  "progress_msg_done": "Generation complete!",
+  "progress_msg_archive_ready": "Local archive is ready."
+}
+""",
+    r"""  "progress_msg_caves": "Carving caves…",
+  "progress_msg_ores": "Sprinkling ore veins…",
+  "progress_msg_done": "Generation complete!",
+  "progress_msg_archive_ready": "Local archive is ready.",
+  "progress_fact_downloaded": "Downloaded",
+  "progress_fact_total": "Total size",
+  "progress_fact_speed": "Speed",
+  "progress_fact_generated": "Built",
+  "progress_fact_processed": "Processed",
+  "progress_fact_saved": "Saved",
+  "progress_fact_written": "Written",
+  "progress_count_tiles": "{done} / {total} blocks",
+  "progress_count_elements": "{done} / {total} elements",
+  "progress_count_columns": "{done} / {total} columns",
+  "progress_count_regions": "{done} / {total} regions",
+  "progress_count_chunks": "{done} / {total} chunks",
+  "progress_rate_tiles": "{rate} blocks/s",
+  "progress_rate_elements": "{rate} elements/s",
+  "progress_rate_columns": "{rate} columns/s",
+  "progress_rate_regions": "{rate} regions/s",
+  "progress_rate_chunks": "{rate} chunks/s"
+}
+""",
+    "locales/en-US.json: counter labels, counts and rates",
+)
+
 summary()
