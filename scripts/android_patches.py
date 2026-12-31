@@ -1188,4 +1188,777 @@ patch(
     "locales/zh-CN.json: no-source error text",
 )
 
+
+# ---------------------------------------------------------------------------
+# 13. A readable, detailed progress panel
+# ---------------------------------------------------------------------------
+# On a light phone screen the old progress bar was a pale grey track
+# (#e0e0e0) on a near-white page, filled with mid green (#4caf50) and labelled
+# in near-white text: the states were almost the same colour, so the run was
+# hard to read. The panel becomes a dark card of its own in both colour schemes
+# with a bright amber fill, a phase badge, a large percentage, stage ticks and
+# an elapsed / remaining / current-step line. The stage lines from the engine
+# get their Chinese wording in meld-features.js.
+gui_css = SRC / "gui" / "css" / "styles.css"
+progress_js = SRC / "gui" / "js" / "progress-ui.js"
+
+patch(
+    gui_css,
+    r""".progress-info-text {
+  font-size: 0.9em;
+  color: #ececec;
+  display: block;
+  font-weight: bold;
+  min-height: 1.5em;
+  line-height: 1.25em;
+  margin-bottom: 5px;
+}
+""",
+    r""".progress-info-text {
+  display: block;
+  min-height: 1.4em;
+  margin-bottom: 6px;
+  font-size: 0.82em;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+""",
+    "gui/css/styles.css: bright status text on the progress card",
+)
+
+patch(
+    gui_css,
+    r""".progress-eta-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 1;
+  color: #ffffff;
+  font-size: 0.85em;
+  line-height: 1;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.7);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+""",
+    r""".progress-eta-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(8, 10, 13, 0.86);
+  color: #ffffff;
+  font-size: 0.68em;
+  line-height: 1.6;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+""",
+    "gui/css/styles.css: ETA pill over the bar",
+)
+
+patch(
+    gui_css,
+    r""".progress-section {
+  margin-top: auto;
+}
+
+.progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.progress-bar-container {
+  flex: 1;
+  height: 20px;
+  background-color: #e0e0e0;
+  border-radius: 10px;
+  overflow: hidden;
+  position: relative;
+}
+
+#progress-detail {
+  min-width: 40px;
+  text-align: right;
+  font-size: 0.9em;
+  color: #fff;
+}
+
+.progress-bar {
+  height: 100%;
+  width: 0%;
+  background-color: #4caf50;
+  transition: width 0.4s;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Subtle modern sheen: evenly-spaced soft diagonal highlights drifting across.
+   Period is 16px along the 45deg axis; the keyframe shifts by 16/cos45 so the
+   loop is seamless. Animates background-position only (width stays JS-driven). */
+.progress-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0,
+    transparent 6px,
+    rgba(255, 255, 255, 0.12) 8px,
+    rgba(255, 255, 255, 0.12) 11px,
+    transparent 13px,
+    transparent 16px
+  );
+  will-change: background-position;
+  animation: progress-sheen 2s linear infinite;
+}
+
+@keyframes progress-sheen {
+  from { background-position: 0 0; }
+  to { background-position: 22.627px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar::after { animation: none; will-change: auto; }
+}
+""",
+    r"""/* The progress panel is a dark card of its own, in light and dark mode alike:
+   on the light window the old light-grey track and pale text were nearly the
+   same colour as the page. */
+.progress-section {
+  margin-top: auto;
+  padding: 9px 11px 8px;
+  border: 1px solid #4b525c;
+  border-radius: 10px;
+  background: #23262b;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+/* Phase badge on the left, the big percentage on the right. */
+.progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 4px;
+}
+
+.progress-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #ffcc3f;
+  color: #1b1b1b;
+  font-size: 0.74em;
+  font-weight: 800;
+  line-height: 1.55;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress-stage[hidden] {
+  display: none;
+}
+
+.progress-stage::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@keyframes progress-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+.progress-section[data-state="running"] .progress-stage::before {
+  animation: progress-pulse 1.1s ease-in-out infinite;
+}
+
+.progress-section[data-state="done"] .progress-stage {
+  background: #2fd07a;
+  color: #0c2417;
+}
+
+.progress-section[data-state="error"] .progress-stage {
+  background: #ff5a5a;
+  color: #2a0505;
+}
+
+.progress-section[data-state="stopped"] .progress-stage {
+  background: #a7b0bc;
+  color: #1a1c20;
+}
+
+.progress-row {
+  display: block;
+}
+
+.progress-bar-container {
+  width: 100%;
+  height: 18px;
+  background: #121418;
+  border: 1px solid #5b6470;
+  border-radius: 9px;
+  overflow: hidden;
+  position: relative;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+/* Where the stages change (20 / 70 / 90 / 97 %), so a run's phases show on the bar. */
+.progress-bar-container::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background-image:
+    linear-gradient(90deg, transparent calc(20% - 1px), rgba(255, 255, 255, 0.22) calc(20% - 1px) 20%, transparent 20%),
+    linear-gradient(90deg, transparent calc(70% - 1px), rgba(255, 255, 255, 0.22) calc(70% - 1px) 70%, transparent 70%),
+    linear-gradient(90deg, transparent calc(90% - 1px), rgba(255, 255, 255, 0.22) calc(90% - 1px) 90%, transparent 90%),
+    linear-gradient(90deg, transparent calc(97% - 1px), rgba(255, 255, 255, 0.22) calc(97% - 1px) 97%, transparent 97%);
+}
+
+#progress-detail {
+  margin-inline-start: auto;
+  min-width: 0;
+  text-align: right;
+  font-size: 1.45em;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: #ffd65c;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.progress-section[data-state="done"] #progress-detail {
+  color: #4ce08e;
+}
+
+.progress-section[data-state="error"] #progress-detail {
+  color: #ff7b7b;
+}
+
+.progress-bar {
+  height: 100%;
+  width: 0%;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #ffc93c 0%, #ff9f1c 100%);
+  transition: width 0.4s;
+  position: relative;
+  overflow: hidden;
+}
+
+.progress-section[data-state="done"] .progress-bar {
+  background: linear-gradient(90deg, #2fd07a 0%, #16b364 100%);
+}
+
+.progress-section[data-state="error"] .progress-bar {
+  background: linear-gradient(90deg, #ff6b6b 0%, #e23b3b 100%);
+}
+
+/* Subtle modern sheen: evenly-spaced soft diagonal highlights drifting across.
+   Period is 16px along the 45deg axis; the keyframe shifts by 16/cos45 so the
+   loop is seamless. Animates background-position only (width stays JS-driven). */
+.progress-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0,
+    transparent 6px,
+    rgba(255, 255, 255, 0.26) 8px,
+    rgba(255, 255, 255, 0.26) 11px,
+    transparent 13px,
+    transparent 16px
+  );
+  will-change: background-position;
+  animation: progress-sheen 2s linear infinite;
+}
+
+@keyframes progress-sheen {
+  from { background-position: 0 0; }
+  to { background-position: 22.627px 0; }
+}
+
+/* Elapsed time, estimated time left and the current step, under the bar. */
+.progress-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 10px;
+  margin-top: 6px;
+  font-size: 0.72em;
+  line-height: 1.5;
+  color: #c6ced8;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-stats > span {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.progress-stats > span:empty {
+  display: none;
+}
+
+#progress-step {
+  color: #ffd65c;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar::after { animation: none; will-change: auto; }
+  .progress-section[data-state="running"] .progress-stage::before { animation: none; }
+}
+""",
+    "gui/css/styles.css: high-contrast progress card, phase badge, stage ticks, stats row",
+)
+
+patch(
+    index_html,
+    r"""            <span id="progress-info" class="progress-info-text"></span>
+""",
+    "",
+    "gui/index.html: move the status line under the progress head",
+)
+
+patch(
+    index_html,
+    r"""            <div class="progress-row">
+              <div class="progress-bar-container">
+                <div class="progress-bar" id="progress-bar"></div>
+                <span id="progress-eta" class="progress-eta-overlay" dir="ltr"><span class="eta-on" aria-hidden="true"></span><span class="eta-off"></span></span>
+              </div>
+              <span id="progress-detail">0%</span>
+            </div>
+""",
+    r"""            <div class="progress-head">
+              <span id="progress-stage" class="progress-stage" hidden></span>
+              <span id="progress-detail" class="progress-percent" aria-live="off">0%</span>
+            </div>
+            <span id="progress-info" class="progress-info-text"></span>
+            <div class="progress-row">
+              <div class="progress-bar-container">
+                <div class="progress-bar" id="progress-bar"></div>
+                <span id="progress-eta" class="progress-eta-overlay" dir="ltr"><span class="eta-on" aria-hidden="true"></span><span class="eta-off"></span></span>
+              </div>
+            </div>
+            <div id="progress-stats" class="progress-stats">
+              <span id="progress-elapsed"></span>
+              <span id="progress-remaining"></span>
+              <span id="progress-step"></span>
+            </div>
+""",
+    "gui/index.html: phase badge, large percentage, stats row",
+)
+
+patch(
+    index_html,
+    r"""  <script type="module" src="./js/main.js" defer></script>
+""",
+    r"""  <script type="module" src="./js/main.js" defer></script>
+  <script type="module" src="./js/progress-ui.js" defer></script>
+""",
+    "gui/index.html: load progress-ui.js",
+)
+
+create(
+    progress_js,
+    r"""// Detailed generation progress: a phase badge, the current step and the elapsed
+// and estimated remaining time around the main progress bar. Self-contained:
+// it only listens to `progress-update` (and to the Start button) and writes to
+// its own elements, so it never fights main.js over the bar, the ETA or the
+// status line.
+
+import { t } from './meld-features.js';
+
+const $ = (id) => document.getElementById(id);
+
+// Where each stage of the run sits on the monotonic 0-100% bar (see progress.rs).
+const PHASES = [
+  { hi: 10, key: 'progress_phase_download', fallback: 'Downloading data' },
+  { hi: 20, key: 'progress_phase_prepare', fallback: 'Preparing data' },
+  { hi: 70, key: 'progress_phase_area', fallback: 'Generating area' },
+  { hi: 90, key: 'progress_phase_ground', fallback: 'Generating ground' },
+  { hi: 97, key: 'progress_phase_save', fallback: 'Saving world' },
+  { hi: Infinity, key: 'progress_phase_finalize', fallback: 'Finalizing' },
+];
+
+let state = 'idle'; // idle | running | done | error | stopped
+let progress = 0;
+let stage = null;
+let step = '';
+let startedAt = 0;
+let endedAt = 0;
+let pendingStart = 0;
+let timer = null;
+
+function phaseFor(p) {
+  for (const phase of PHASES) {
+    if (p < phase.hi) return phase;
+  }
+  return PHASES[PHASES.length - 1];
+}
+
+function formatDuration(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  const ss = String(s).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+// main.js writes the countdown into #progress-eta ("1m 5s", "45s", "2h 3m");
+// read it back so the stats line can say it in the window's language.
+function etaSeconds() {
+  const off = document.querySelector('#progress-eta .eta-off');
+  const text = off ? off.textContent.trim() : '';
+  if (!text) return null;
+  const m = /^(?:(\d+)h )?(?:(\d+)m )?(?:(\d+)s)?$/.exec(text);
+  if (!m) return null;
+  const total = Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+  return total > 0 ? total : null;
+}
+
+function stepFor(message) {
+  let m = /^Downloading data from source (\d+)\/(\d+) \(([^)]+)\)/.exec(message);
+  if (m) return t('progress_step_source', 'Source {i}/{n} · {host}', { i: m[1], n: m[2], host: m[3] });
+  m = /^Building pieces\.\.\. (\d+)\/(\d+)/.exec(message);
+  if (m) return t('progress_step_cells', 'Cells {done}/{total}', { done: m[1], total: m[2] });
+  m = /^Facades: .+ (\d+)\/(\d+)/.exec(message);
+  if (m) return t('progress_step_fine', 'Step {done}/{total}', { done: m[1], total: m[2] });
+  return '';
+}
+
+function renderTimes() {
+  const elapsedEl = $('progress-elapsed');
+  if (elapsedEl) {
+    if (state === 'idle' || !startedAt) {
+      elapsedEl.textContent = '';
+    } else {
+      const end = endedAt || performance.now();
+      elapsedEl.textContent = t('progress_elapsed', 'Elapsed {time}', {
+        time: formatDuration((end - startedAt) / 1000),
+      });
+    }
+  }
+  const remainingEl = $('progress-remaining');
+  if (remainingEl) {
+    const eta = state === 'running' ? etaSeconds() : null;
+    remainingEl.textContent =
+      eta == null
+        ? ''
+        : t('progress_remaining', 'About {time} left', { time: formatDuration(eta) });
+  }
+}
+
+function render() {
+  const section = document.querySelector('.progress-section');
+  if (section) section.dataset.state = state;
+
+  const badge = $('progress-stage');
+  if (badge) {
+    let text = '';
+    if (state === 'done') text = t('progress_phase_done', 'Done');
+    else if (state === 'error') text = t('progress_phase_error', 'Error');
+    else if (state === 'stopped') text = t('progress_phase_stopped', 'Stopped');
+    else if (state === 'running' && stage) text = t(stage.key, stage.fallback);
+    badge.textContent = text;
+    badge.hidden = !text;
+  }
+
+  const stepEl = $('progress-step');
+  if (stepEl) {
+    stepEl.textContent = step;
+    stepEl.title = step;
+  }
+
+  renderTimes();
+}
+
+function stopTimer() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+function startTimer() {
+  if (timer) return;
+  timer = setInterval(renderTimes, 500);
+}
+
+function begin() {
+  const now = performance.now();
+  state = 'running';
+  // The click is when the user's wait started: the first event can be a while later.
+  startedAt = pendingStart && now - pendingStart < 10 * 60 * 1000 ? pendingStart : now;
+  endedAt = 0;
+  pendingStart = 0;
+  startTimer();
+}
+
+function finish(next) {
+  if (!startedAt) startedAt = pendingStart || performance.now();
+  state = next;
+  endedAt = performance.now();
+  if (next === 'done') progress = 100;
+  if (next === 'error') progress = 0;
+  stage = phaseFor(progress);
+  step = '';
+  stopTimer();
+  render();
+}
+
+function clearRun() {
+  state = 'idle';
+  progress = 0;
+  stage = null;
+  step = '';
+  startedAt = 0;
+  endedAt = 0;
+  stopTimer();
+}
+
+function onProgress(payload) {
+  if (!payload || typeof payload !== 'object' || payload.piece) return;
+  const p = typeof payload.progress === 'number' ? payload.progress : -1;
+  const message = typeof payload.message === 'string' ? payload.message : '';
+
+  const ending = /^Done!/.test(message)
+    ? 'done'
+    : /^Error!/.test(message)
+      ? 'error'
+      : /^(Stopped\.|The retried cells are built)/.test(message)
+        ? 'stopped'
+        : null;
+  if (ending) {
+    finish(ending);
+    return;
+  }
+
+  // A leftover end state gives way to the first event of a new run.
+  if (state !== 'running' && state !== 'idle' && (p > 0 || message)) clearRun();
+
+  if (p > 0) {
+    if (state !== 'running') begin();
+    if (p >= progress) progress = p; // the bar only moves forward
+    stage = phaseFor(progress);
+  } else if (message && state !== 'running') {
+    // The probe stage only carries a message (progress = -1).
+    begin();
+    if (!stage) stage = phaseFor(progress);
+  }
+
+  step = stepFor(message);
+  render();
+}
+
+function onClickStart() {
+  pendingStart = performance.now();
+  clearRun();
+  render();
+}
+
+function init() {
+  const button = $('start-button');
+  if (button) button.addEventListener('click', onClickStart, { capture: true, passive: true });
+
+  const tauri = window.__TAURI__;
+  if (tauri && tauri.event && typeof tauri.event.listen === 'function') {
+    tauri.event.listen('progress-update', (event) => {
+      try {
+        onProgress(event && event.payload);
+      } catch (err) {
+        console.error('progress-ui:', err);
+      }
+    });
+  }
+  render();
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
+""",
+    "gui/js/progress-ui.js: phase badge, elapsed / remaining time and current step",
+)
+
+patch(
+    meld_js,
+    r"""export function progressText({ message = '', detail = '' }) {
+""",
+    r"""// The engine's stage lines are English. Show them in the loaded language when
+// the language has a string for them, and leave the raw line alone otherwise.
+function localizedStage(message) {
+  const L = window.localization;
+  if (!L) return null;
+  const say = (key, vars) => (L[key] ? t(key, message, vars) : null);
+  const stages = [
+    [/^Downloading data from source (\d+)\/(\d+) \(([^)]+)\)\.\.\.$/, 'progress_msg_source', (m) => ({ i: m[1], n: m[2], host: m[3] })],
+    [/^Downloading data\.\.\.$/, 'progress_msg_downloading'],
+    [/^Checking OSM data sources\.\.\.$/, 'progress_msg_checking'],
+    [/^Loading data from file\.\.\.$/, 'progress_msg_loading_file'],
+    [/^Reading the \.pbf extract\.\.\.$/, 'progress_msg_pbf'],
+    [/^Processing elevation\.\.\.$/, 'progress_msg_elevation'],
+    [/^Processing terrain\.\.\.$/, 'progress_msg_terrain'],
+    [/^Transforming map\.\.\.$/, 'progress_msg_transform'],
+    [/^Processing data\.\.\.$/, 'progress_msg_processing'],
+    [/^Generating area\.\.\.$/, 'progress_msg_area'],
+    [/^Generating ground\.\.\.$/, 'progress_msg_ground'],
+    [/^Saving world\.\.\.$/, 'progress_msg_saving'],
+    [/^Saving Bedrock world\.\.\.$/, 'progress_msg_saving_bedrock'],
+    [/^Finalizing world\.\.\.$/, 'progress_msg_finalizing'],
+    [/^Carving caves\.\.\.$/, 'progress_msg_caves'],
+    [/^Sprinkling ore veins\.\.\.$/, 'progress_msg_ores'],
+    [/^Done! World generation completed\.$/, 'progress_msg_done'],
+    [/^Done! The local archive is ready\.$/, 'progress_msg_archive_ready'],
+  ];
+  for (const [re, key, vars] of stages) {
+    const m = re.exec(message);
+    if (m) return say(key, vars ? vars(m) : undefined);
+  }
+  return null;
+}
+
+export function progressText({ message = '', detail = '' }) {
+""",
+    "gui/js/meld-features.js: stage lines in the window's language",
+)
+
+patch(
+    meld_js,
+    r"""  return { text: message, title: detail, log: detail || null, notice: false };
+}
+""",
+    r"""  const stage = localizedStage(message);
+  if (stage) return { text: stage, title: detail, log: detail || null, notice: false };
+  return { text: message, title: detail, log: detail || null, notice: false };
+}
+""",
+    "gui/js/meld-features.js: use the localized stage lines",
+)
+
+patch(
+    locale,
+    r"""  "lidar_over_limit": "已跳过激光数据：该区域约需 {mb} MB，超过下载上限（{limit} MB）。可在 自定义设置 > 高级 > 激光数据 中调高。"
+}
+""",
+    r"""  "lidar_over_limit": "已跳过激光数据：该区域约需 {mb} MB，超过下载上限（{limit} MB）。可在 自定义设置 > 高级 > 激光数据 中调高。",
+  "progress_phase_download": "下载数据",
+  "progress_phase_prepare": "处理数据",
+  "progress_phase_area": "生成区域",
+  "progress_phase_ground": "生成地面",
+  "progress_phase_save": "保存世界",
+  "progress_phase_finalize": "收尾",
+  "progress_phase_done": "完成",
+  "progress_phase_error": "出错",
+  "progress_phase_stopped": "已停止",
+  "progress_elapsed": "已用 {time}",
+  "progress_remaining": "剩余约 {time}",
+  "progress_step_source": "数据源 {i}/{n} · {host}",
+  "progress_step_cells": "单元格 {done}/{total}",
+  "progress_step_fine": "步骤 {done}/{total}",
+  "progress_msg_downloading": "正在下载地图数据…",
+  "progress_msg_source": "正在从数据源 {i}/{n} 下载地图…",
+  "progress_msg_checking": "正在检测可用数据源…",
+  "progress_msg_loading_file": "正在读取本地数据…",
+  "progress_msg_pbf": "正在读取 .pbf 数据…",
+  "progress_msg_elevation": "正在处理高程数据…",
+  "progress_msg_terrain": "正在处理地形…",
+  "progress_msg_transform": "正在转换地图数据…",
+  "progress_msg_processing": "正在处理地图数据…",
+  "progress_msg_area": "正在生成区域…",
+  "progress_msg_ground": "正在生成地面…",
+  "progress_msg_saving": "正在保存世界…",
+  "progress_msg_saving_bedrock": "正在保存 Bedrock 世界…",
+  "progress_msg_finalizing": "正在收尾…",
+  "progress_msg_caves": "正在雕刻洞穴…",
+  "progress_msg_ores": "正在生成矿脉…",
+  "progress_msg_done": "生成完成！",
+  "progress_msg_archive_ready": "本地缓存已就绪。"
+}
+""",
+    "locales/zh-CN.json: detailed progress texts",
+)
+
+patch(
+    locale_en,
+    r"""  "lidar_over_limit": "Laser data skipped: the area needs about {mb} MB, more than the Download Limit of {limit} MB. Raise it under Settings > Advanced > Laser Data."
+}
+""",
+    r"""  "lidar_over_limit": "Laser data skipped: the area needs about {mb} MB, more than the Download Limit of {limit} MB. Raise it under Settings > Advanced > Laser Data.",
+  "progress_phase_download": "Downloading data",
+  "progress_phase_prepare": "Preparing data",
+  "progress_phase_area": "Generating area",
+  "progress_phase_ground": "Generating ground",
+  "progress_phase_save": "Saving world",
+  "progress_phase_finalize": "Finalizing",
+  "progress_phase_done": "Done",
+  "progress_phase_error": "Error",
+  "progress_phase_stopped": "Stopped",
+  "progress_elapsed": "Elapsed {time}",
+  "progress_remaining": "About {time} left",
+  "progress_step_source": "Source {i}/{n} · {host}",
+  "progress_step_cells": "Cells {done}/{total}",
+  "progress_step_fine": "Step {done}/{total}",
+  "progress_msg_downloading": "Downloading map data…",
+  "progress_msg_source": "Downloading from source {i}/{n}…",
+  "progress_msg_checking": "Checking available OSM sources…",
+  "progress_msg_loading_file": "Loading local data…",
+  "progress_msg_pbf": "Reading the .pbf extract…",
+  "progress_msg_elevation": "Processing elevation…",
+  "progress_msg_terrain": "Processing terrain…",
+  "progress_msg_transform": "Transforming the map…",
+  "progress_msg_processing": "Processing map data…",
+  "progress_msg_area": "Generating area…",
+  "progress_msg_ground": "Generating ground…",
+  "progress_msg_saving": "Saving world…",
+  "progress_msg_saving_bedrock": "Saving Bedrock world…",
+  "progress_msg_finalizing": "Finalizing…",
+  "progress_msg_caves": "Carving caves…",
+  "progress_msg_ores": "Sprinkling ore veins…",
+  "progress_msg_done": "Generation complete!",
+  "progress_msg_archive_ready": "Local archive is ready."
+}
+""",
+    "locales/en-US.json: detailed progress texts",
+)
+
+
 summary()
