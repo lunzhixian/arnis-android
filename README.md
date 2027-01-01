@@ -67,6 +67,7 @@ Actions → **Build Arnis Android APK** → Run workflow：
 | 手机「Map first」下地图搜索框点不进去、打不了字；窄屏下搜索框比地图宽、放大镜按钮被裁 | 根因是主页面底部居中的版权页脚胶囊（`body.map-first .footer`，`z-index: 5`）压在地图 iframe 上，而 iframe 里的搜索框（`#search-container`）停在左下角并铺满宽度，两者重叠后点按命中的是页脚链接，输入框拿不到焦点；宽度 ≤1020px 或高度 ≤520px 时隐藏 map-first 的页脚胶囊，≤640px 时搜索框左右各留 8px 并让输入框弹性伸缩，搜索框不再超出地图宽度 |
 | 点「开始生成」后一直停在 0% / Starting... | 准备阶段会为新 Java 世界同步调用 Nominatim 反向地理编码（把地名写进世界名），手机网络下可能长时间不返回，而它排在第一条进度事件之前，界面就只能停在 Starting；安卓版现跳过这次地名请求，后台一开始就发「正在准备世界…」进度事件，并把生成各阶段记入 `arnis-boot.log`（`gen:` 行）便于排查 |
 | 生成完成后文件在哪、要不要自己去 `Android/data` 里翻 | 完成事件（`Done!`）现在带上保存路径与世界格式（`meta.saved`：路径、格式名、是否为文件夹），进度卡片在「完成」状态下显示「已保存到 · Bedrock 存档（.mcworld）」之类的标题、完整路径（自动换行、可长按整段选择）和「复制路径」按钮；`gui.rs` 在 Java / Bedrock / Luanti / Hytale 的全部完成出口通过 `emit_saved_progress()` 上报，下一次开始生成时清除 |
+| 第二次生成完成后弹「加入 Arnis Discord」对话框 | 上游在会话内第二个世界完成后弹 Discord 邀请弹窗（`main.js` 的 `noteGenerationDone()`），在手机上正好盖住刚显示保存路径的进度卡片；安卓版该函数直接返回，不再弹窗。弹窗的 DOM 与关闭逻辑保留在原地（没有别的入口会打开它），设置里的「Discord 状态」开关是另一项功能，不受影响 |
 
 ## 文件都在哪
 

@@ -5565,4 +5565,42 @@ patch(
 )
 
 
+
+# ---- 27. main.js: no Discord invite popup on the phone ----
+# Upstream invites to Discord after the second finished world of a session. On
+# a phone that dialog lands exactly on the progress card that just said where
+# the world was saved, so it is not shown at all. The modal markup and the
+# close paths stay; nothing else opens it, and the Discord presence setting is
+# a different, separate row.
+patch(
+    main_js,
+    """// Invites once ever, after the second finished world of a session. If another
+// dialog is up at that moment, it waits for the next one.
+function noteGenerationDone() {
+  sessionGenerations++;
+  if (sessionGenerations < 2) return;
+  // A beat later, so the green "Done!" registers before the dialog covers it.
+  setTimeout(() => {
+    if (localStorage.getItem(DISCORD_PROMPT_KEY)) return;
+    const modal = document.getElementById("discord-modal");
+    const busy = [...document.querySelectorAll(".modal, #settings-modal")]
+      .some((m) => m.style.display === "flex");
+    if (!modal || busy) return;
+    // Marked on show, so closing Arnis without answering also counts.
+    localStorage.setItem(DISCORD_PROMPT_KEY, "true");
+    showModal(modal);
+  }, 1000);
+}
+""",
+    """// Upstream invites to Discord after the second finished world of a session.
+// On the phone that dialog lands exactly on the progress card that just said
+// where the world was saved, so it is not shown at all.
+function noteGenerationDone() {
+  return;
+}
+""",
+    "main.js: no Discord invite popup after a finished run",
+)
+
+
 summary()
