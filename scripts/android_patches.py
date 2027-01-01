@@ -5144,4 +5144,425 @@ patch(
 )
 
 
+# ---- 22. gui.rs: the Done event says where the world was written ----
+# On a phone the output sits under Android/data/<package>/files, which most
+# file managers hide and desktop Arnis never had to mention (it opened the
+# folder instead). The Done event now carries the path and the world format in
+# its `meta`, and the window shows them with a copy button (patches 23-26).
+gui = SRC / "gui.rs"
+
+patch(
+    gui,
+    "/// Returns the default directory for Bedrock .mcworld files (the Desktop). Checked for\n",
+    """/// The Done event carries where the world went, so the window can show the
+/// path instead of leaving the user to find `Android/data` themselves. The
+/// format comes along because a Bedrock run ends at a `.mcworld` file and the
+/// others at a folder.
+fn emit_saved_progress(
+    progress: f64,
+    message: &str,
+    path: &std::path::Path,
+    format: crate::world_editor::WorldFormat,
+) {
+    progress::emit_gui_progress_meta(
+        progress,
+        message,
+        serde_json::json!({
+            "saved": {
+                "path": path.display().to_string(),
+                "format": format.game(),
+                "isDir": format != crate::world_editor::WorldFormat::BedrockMcWorld,
+            }
+        }),
+    );
+}
+
+/// Returns the default directory for Bedrock .mcworld files (the Desktop). Checked for
+""",
+    "gui.rs: emit the saved path with the Done event",
+)
+
+patch(
+    gui,
+    """                    drop(_session_lock);
+                    emit_gui_progress_update(100.0, "Done! World generation completed.");
+                    println!("{}", "Done! World generation completed.".green().bold());
+                    return Ok(());
+""",
+    """                    drop(_session_lock);
+                    emit_saved_progress(
+                        100.0,
+                        "Done! World generation completed.",
+                        &world_path,
+                        world_format,
+                    );
+                    println!("{}", "Done! World generation completed.".green().bold());
+                    return Ok(());
+""",
+    "gui.rs: Done carries the path of a world built in pieces",
+)
+
+patch(
+    gui,
+    """                    drop(_session_lock);
+                    trace("world build done");
+                    emit_gui_progress_update(100.0, "Done! World generation completed.");
+                    println!("{}", "Done! World generation completed.".green().bold());
+""",
+    """                    drop(_session_lock);
+                    trace("world build done");
+                    emit_saved_progress(
+                        100.0,
+                        "Done! World generation completed.",
+                        &generation_path,
+                        world_format,
+                    );
+                    println!("{}", "Done! World generation completed.".green().bold());
+""",
+    "gui.rs: Done carries the saved path of a full world",
+)
+
+patch(
+    gui,
+    """                drop(_session_lock);
+                emit_gui_progress_update(100.0, "Done! World generation completed.");
+                println!("{}", "Done! World generation completed.".green().bold());
+""",
+    """                drop(_session_lock);
+                emit_saved_progress(
+                    100.0,
+                    "Done! World generation completed.",
+                    &generation_path,
+                    world_format,
+                );
+                println!("{}", "Done! World generation completed.".green().bold());
+""",
+    "gui.rs: Done carries the saved path of a terrain-only run",
+)
+
+# ---- 23. index.html: the box that shows where the world went ----
+patch(
+    index_html,
+    """            <div id="progress-facts" class="progress-facts" hidden></div>
+""",
+    """            <div id="progress-facts" class="progress-facts" hidden></div>
+            <!-- Where the finished world was written (progress-ui.js). On a phone that is
+                 under Android/data, which file managers hide, so it is shown here with a
+                 copy button instead of being left to the user to find. -->
+            <div id="progress-saved" class="progress-saved" hidden>
+              <div class="progress-saved-head">
+                <span id="progress-saved-label" class="progress-saved-label"></span>
+                <button type="button" id="progress-saved-copy" class="progress-saved-copy"></button>
+              </div>
+              <div id="progress-saved-path" class="progress-saved-path" dir="ltr"></div>
+            </div>
+""",
+    "index.html: the saved-path box",
+)
+
+# ---- 24. progress-ui.js: read meta.saved on the Done event and show it ----
+patch(
+    progress_js,
+    """let facts = null; // { kind, done, total, rate } from `meta`
+let samples = []; // (ms, done) of the current pass, for counters without a rate
+""",
+    """let facts = null; // { kind, done, total, rate } from `meta`
+let saved = null; // { path, format, isDir } from `meta.saved` on the Done event
+let samples = []; // (ms, done) of the current pass, for counters without a rate
+""",
+    "progress-ui.js: state for the saved path",
+)
+
+patch(
+    progress_js,
+    """function render() {
+  const section = document.querySelector('.progress-section');
+""",
+    """// Where a finished world was written. The Done event carries it in `meta`;
+// it stays in the panel (which survives until the next run starts) because on
+// Android the output lives under Android/data, a folder file managers hide.
+function renderSaved() {
+  const el = $('progress-saved');
+  if (!el) return;
+  if (!saved || state !== 'done') {
+    el.hidden = true;
+    return;
+  }
+  const label = $('progress-saved-label');
+  if (label) {
+    const kind = saved.format
+      ? t(`progress_saved_kind_${saved.format}`, saved.format)
+      : '';
+    const text = t('progress_saved_to', 'Saved to');
+    label.textContent = kind ? `${text} · ${kind}` : text;
+  }
+  const pathEl = $('progress-saved-path');
+  if (pathEl) {
+    pathEl.textContent = saved.path;
+    pathEl.title = saved.path;
+  }
+  const copy = $('progress-saved-copy');
+  if (copy && !copy.dataset.busy) {
+    copy.textContent = t('progress_saved_copy', 'Copy path');
+  }
+  el.hidden = false;
+}
+
+function copySavedPath() {
+  if (!saved || !saved.path) return;
+  const copy = $('progress-saved-copy');
+  const done = () => {
+    if (!copy) return;
+    copy.dataset.busy = '1';
+    copy.textContent = t('progress_saved_copied', 'Copied');
+    setTimeout(() => {
+      delete copy.dataset.busy;
+      copy.textContent = t('progress_saved_copy', 'Copy path');
+    }, 1600);
+  };
+  const fallback = () => {
+    // The WebView clipboard API needs a secure context; a textarea copy works
+    // everywhere the app runs.
+    const ta = document.createElement('textarea');
+    ta.value = saved.path;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (_) {
+      ok = false;
+    }
+    ta.remove();
+    if (ok) done();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(saved.path).then(done, fallback);
+  } else {
+    fallback();
+  }
+}
+
+function render() {
+  const section = document.querySelector('.progress-section');
+""",
+    "progress-ui.js: render the saved path with a copy button",
+)
+
+patch(
+    progress_js,
+    """  renderTimes();
+  renderFacts();
+}
+""",
+    """  renderTimes();
+  renderFacts();
+  renderSaved();
+}
+""",
+    "progress-ui.js: paint the saved path with the rest of the panel",
+)
+
+patch(
+    progress_js,
+    """function clearRun() {
+  state = 'idle';
+  progress = 0;
+  stage = null;
+  step = '';
+  startedAt = 0;
+  endedAt = 0;
+  facts = null;
+  samples = [];
+""",
+    """function clearRun() {
+  state = 'idle';
+  progress = 0;
+  stage = null;
+  step = '';
+  startedAt = 0;
+  endedAt = 0;
+  facts = null;
+  saved = null;
+  samples = [];
+""",
+    "progress-ui.js: a new run clears the previous saved path",
+)
+
+patch(
+    progress_js,
+    """  const ending = /^Done!/.test(message)
+""",
+    """  // The Done event names the written world; remember it before finish()
+  // renders the done state.
+  const savedMeta = payload.meta && typeof payload.meta === 'object' ? payload.meta.saved : null;
+  if (savedMeta && typeof savedMeta === 'object' && typeof savedMeta.path === 'string' && savedMeta.path) {
+    saved = {
+      path: savedMeta.path,
+      format: typeof savedMeta.format === 'string' ? savedMeta.format : '',
+      isDir: !!savedMeta.isDir,
+    };
+  }
+
+  const ending = /^Done!/.test(message)
+""",
+    "progress-ui.js: take meta.saved off the Done event",
+)
+
+patch(
+    progress_js,
+    """  const button = $('start-button');
+  if (button) button.addEventListener('click', onClickStart, { capture: true, passive: true });
+""",
+    """  const button = $('start-button');
+  if (button) button.addEventListener('click', onClickStart, { capture: true, passive: true });
+
+  const copy = $('progress-saved-copy');
+  if (copy) copy.addEventListener('click', copySavedPath);
+""",
+    "progress-ui.js: the copy button",
+)
+
+# ---- 25. styles.css: the saved-path box ----
+patch(
+    gui_css,
+    """.progress-facts[hidden] {
+  display: none;
+}
+""",
+    """.progress-facts[hidden] {
+  display: none;
+}
+
+/* Where the finished world went: under Android/data on a phone, so the path is
+   printed in full (wrapped, selectable) next to a one-tap copy button. */
+.progress-saved {
+  margin-top: 8px;
+  padding: 7px 9px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  text-align: left;
+}
+
+.progress-saved[hidden] {
+  display: none;
+}
+
+.progress-saved-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.progress-saved-label {
+  min-width: 0;
+  font-size: 0.68em;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #c7d2df;
+}
+
+.progress-saved-copy {
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.68em;
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.progress-saved-copy:active {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.progress-saved-path {
+  margin-top: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8em;
+  line-height: 1.4;
+  color: #ffffff;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
+}
+""",
+    "styles.css: the saved-path box",
+)
+
+patch(
+    gui_css,
+    """  .progress-section .progress-facts {
+    gap: 8px;
+    margin-top: 12px;
+  }
+""",
+    """  .progress-section .progress-facts {
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .progress-section .progress-saved {
+    margin-top: 10px;
+    padding: 9px 10px 10px;
+    border-radius: 10px;
+  }
+
+  .progress-section .progress-saved-label,
+  .progress-section .progress-saved-copy {
+    font-size: 0.76em;
+  }
+
+  .progress-section .progress-saved-path {
+    font-size: clamp(12px, 3.4vw, 15px);
+  }
+""",
+    "styles.css: the saved-path box on a phone",
+)
+
+# ---- 26. locales: the saved-path wording ----
+patch(
+    locale,
+    """  "progress_fact_written": "已写入",
+""",
+    """  "progress_fact_written": "已写入",
+  "progress_saved_to": "已保存到",
+  "progress_saved_copy": "复制路径",
+  "progress_saved_copied": "已复制",
+  "progress_saved_kind_Bedrock": "Bedrock 存档（.mcworld）",
+  "progress_saved_kind_Java": "Java 存档（文件夹）",
+  "progress_saved_kind_Luanti": "Luanti 世界（文件夹）",
+  "progress_saved_kind_Hytale": "Hytale 存档（文件夹）",
+""",
+    "zh-CN.json: saved-path wording",
+)
+
+patch(
+    locale_en,
+    """  "progress_fact_written": "Written",
+""",
+    """  "progress_fact_written": "Written",
+  "progress_saved_to": "Saved to",
+  "progress_saved_copy": "Copy path",
+  "progress_saved_copied": "Copied",
+  "progress_saved_kind_Bedrock": "Bedrock world (.mcworld)",
+  "progress_saved_kind_Java": "Java world (folder)",
+  "progress_saved_kind_Luanti": "Luanti world (folder)",
+  "progress_saved_kind_Hytale": "Hytale world (folder)",
+""",
+    "en-US.json: saved-path wording",
+)
+
+
 summary()

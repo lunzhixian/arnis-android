@@ -17,7 +17,7 @@
 
 | 方式 | 说明 |
 |------|------|
-| **Release** | [Releases](https://github.com/lunzhixian/arnis-android/releases) 里的 `arnis-android-v3.5.0-arm64-v8a.apk` |
+| **Release** | [Releases](https://github.com/lunzhixian/arnis-android/releases) 里的 `arnis-android-v3.5.0-arm64-v8a.apk`（每个修订单独一个 Release，旧发行版与其中的 APK 不再改动，装最新的即可） |
 | **Actions** | [Actions → Build Arnis Android APK](https://github.com/lunzhixian/arnis-android/actions) 最新成功 run 的 Artifact `arnis-android-apk`（30 天） |
 
 APK 是 **debug 签名**（仓库里的 `signing/arnis-debug.p12`，口令 `android`），安装需允许“未知来源”。
@@ -34,7 +34,7 @@ Actions → **Build Arnis Android APK** → Run workflow：
 |------|------|------|
 | `upstream_ref` | `v3.5.0` | 上游 tag / 分支 / commit |
 | `publish_release` | `false` | 构建完是否发 Release |
-| `release_tag` | 空 | 留空用 `arnis-android-v<版本>` |
+| `release_tag` | 空 | 留空用 `arnis-android-v<版本>`；**发修订请传一个新的标签**（如 `arnis-android-v3.5.0-r12`）：工作流遇到已存在的同名发行版仍会覆盖附件，本项目约定一个修订一个 Release、不回写旧发行版 |
 
 流程：clone 上游 → 装 JDK 17 / Rust + `aarch64-linux-android` / NDK 29.0.13846066 / build-tools 36 → `cargo install tauri-cli =2.11.2` → 打补丁 → `tauri android init` → 编 APK → 校验 APK 内容 → debug 签名 → 上传。
 
@@ -66,6 +66,7 @@ Actions → **Build Arnis Android APK** → Run workflow：
 | 手机整页过小、进度面板横屏不铺满、下载总量未知时少一格 | 窗口 ≤640px 时地图与控制区改为上下排布、各占满宽度（经典布局），map-first 的控制卡片在手机上移到顶部并铺满宽度；进度面板在窄屏或矮窗口（≤520px，覆盖横屏手机）都固定底部、全宽、大字号（百分比 2.5em、进度条 30px、计数卡 1.2em 并随屏宽缩放）；下载阶段「已下载」标签带本段百分比，服务器没给长度时「总大小」写「未知」，结束后回填实际大小；三格计数时速度格加宽，所有文字在各视口下不被省略号截断 |
 | 手机「Map first」下地图搜索框点不进去、打不了字；窄屏下搜索框比地图宽、放大镜按钮被裁 | 根因是主页面底部居中的版权页脚胶囊（`body.map-first .footer`，`z-index: 5`）压在地图 iframe 上，而 iframe 里的搜索框（`#search-container`）停在左下角并铺满宽度，两者重叠后点按命中的是页脚链接，输入框拿不到焦点；宽度 ≤1020px 或高度 ≤520px 时隐藏 map-first 的页脚胶囊，≤640px 时搜索框左右各留 8px 并让输入框弹性伸缩，搜索框不再超出地图宽度 |
 | 点「开始生成」后一直停在 0% / Starting... | 准备阶段会为新 Java 世界同步调用 Nominatim 反向地理编码（把地名写进世界名），手机网络下可能长时间不返回，而它排在第一条进度事件之前，界面就只能停在 Starting；安卓版现跳过这次地名请求，后台一开始就发「正在准备世界…」进度事件，并把生成各阶段记入 `arnis-boot.log`（`gen:` 行）便于排查 |
+| 生成完成后文件在哪、要不要自己去 `Android/data` 里翻 | 完成事件（`Done!`）现在带上保存路径与世界格式（`meta.saved`：路径、格式名、是否为文件夹），进度卡片在「完成」状态下显示「已保存到 · Bedrock 存档（.mcworld）」之类的标题、完整路径（自动换行、可长按整段选择）和「复制路径」按钮；`gui.rs` 在 Java / Bedrock / Luanti / Hytale 的全部完成出口通过 `emit_saved_progress()` 上报，下一次开始生成时清除 |
 
 ## 文件都在哪
 
