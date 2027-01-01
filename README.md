@@ -64,6 +64,7 @@ Actions → **Build Arnis Android APK** → Run workflow：
 | 进度面板在手机上太窄（右侧栏只有约 130px），看不到下载了多少、速度多少、生成到第几块 | 手机竖屏（≤640px）运行时进度面板改为固定底部、接近全宽的卡片（两侧 8px，字号与进度条加大），完成/出错也保留到下次开始；进度事件附带 `meta` 计数：下载显示「已下载 / 总大小 / 速度（MB/s）」，生成区域显示「已生成 x / y 块 + 块/秒」，顺序路径显示「已处理 x / y 个元素 + 个/秒」，生成地面显示「x / y 列 + 列/秒」，保存世界（Java / Bedrock）显示「x / y 个区域 / 区块 + 每秒」；Overpass 下载改为流式读取并上报真实字节数与速度，瓦片归档按每个 tile 的存储大小计数 |
 | 手机整页过小、进度面板横屏不铺满、下载总量未知时少一格 | 窗口 ≤640px 时地图与控制区改为上下排布、各占满宽度（经典布局），map-first 的控制卡片在手机上移到顶部并铺满宽度；进度面板在窄屏或矮窗口（≤520px，覆盖横屏手机）都固定底部、全宽、大字号（百分比 2.5em、进度条 30px、计数卡 1.2em 并随屏宽缩放）；下载阶段「已下载」标签带本段百分比，服务器没给长度时「总大小」写「未知」，结束后回填实际大小；三格计数时速度格加宽，所有文字在各视口下不被省略号截断 |
 | 手机「Map first」下地图搜索框点不进去、打不了字；窄屏下搜索框比地图宽、放大镜按钮被裁 | 根因是主页面底部居中的版权页脚胶囊（`body.map-first .footer`，`z-index: 5`）压在地图 iframe 上，而 iframe 里的搜索框（`#search-container`）停在左下角并铺满宽度，两者重叠后点按命中的是页脚链接，输入框拿不到焦点；宽度 ≤1020px 或高度 ≤520px 时隐藏 map-first 的页脚胶囊，≤640px 时搜索框左右各留 8px 并让输入框弹性伸缩，搜索框不再超出地图宽度 |
+| 点「开始生成」后一直停在 0% / Starting... | 准备阶段会为新 Java 世界同步调用 Nominatim 反向地理编码（把地名写进世界名），手机网络下可能长时间不返回，而它排在第一条进度事件之前，界面就只能停在 Starting；安卓版现跳过这次地名请求，后台一开始就发「正在准备世界…」进度事件，并把生成各阶段记入 `arnis-boot.log`（`gen:` 行）便于排查 |
 
 ## 文件都在哪
 
@@ -73,7 +74,7 @@ Actions → **Build Arnis Android APK** → Run workflow：
 | Bedrock `.mcworld` | `…/files/bedrock` |
 | Luanti / Hytale | `…/files/luanti`、`…/files/hytale` |
 | 缓存 | `/data/user/0/com.louisdev.arnis/cache`（系统可清） |
-| 启动日志 | `…/files/arnis-boot.log` |
+| 启动日志 | `…/files/arnis-boot.log`（启动、崩溃，以及生成阶段 `gen:` 记录） |
 
 `…/files` 就是 `Android/data/com.louisdev.arnis/files`。这些目录不需要任何权限，数据线或支持 `Android/data` 的文件管理器都能看到。
 

@@ -4256,4 +4256,685 @@ patch(
 
 
 
+# ---- 17. gui/js/main.js: localized Starting placeholder, Preparing event ----
+patch(
+    ROOT / 'src/gui/js/main.js',
+    r"""
+// What the status line says between the click and the backend's first real
+// progress event. Kept in a constant because the abort paths have to be able to
+// recognize it as still-unclaimed and take it back down.
+const STARTING_MESSAGE = "Starting...";
+
+// The bar and the status line only ever move on a `progress-update` event, and
+// the first one is a long way from the click: a world folder gets created, a
+// spawn point written into level.dat, a datapack possibly installed, disk space
+// probed and a session lock taken, all before the download that emits 1%. Until
+// then the previous run's green "Done!" and full bar sit there, which reads as
+// the button having done nothing. So claim both here, at the moment the click
+""",
+    r"""
+// What the status line says between the click and the backend's first real
+// progress event. Kept in a constant because the abort paths have to be able to
+// recognize it as still-unclaimed and take it back down.
+const STARTING_MESSAGE = "Starting...";
+
+// The placeholder in the window's language when one is loaded; the abort paths
+// then have to recognize both spellings as still-unclaimed.
+function startingText() {
+  return (window.localization && window.localization.progress_msg_starting) || STARTING_MESSAGE;
+}
+
+function isStartingText(text) {
+  return text === STARTING_MESSAGE || text === startingText();
+}
+
+// The bar and the status line only ever move on a `progress-update` event, and
+// the first one is a long way from the click: a world folder gets created, a
+// spawn point written into level.dat, a datapack possibly installed, disk space
+// probed and a session lock taken, all before the download that emits 1%. Until
+// then the previous run's green "Done!" and full bar sit there, which reads as
+// the button having done nothing. So claim both here, at the moment the click
+""",
+    'gui/js/main.js: localized Starting placeholder, Preparing event',
+)
+patch(
+    ROOT / 'src/gui/js/main.js',
+    r"""  const bar = document.getElementById("progress-bar");
+  const info = document.getElementById("progress-info");
+  const detail = document.getElementById("progress-detail");
+  if (bar) bar.style.width = "0%";
+  if (detail) detail.textContent = "0%";
+  if (info) {
+    info.textContent = message;
+    info.style.color = "#ececec";
+    info.classList.remove("is-notice");
+  }
+  noticeSince = 0;
+  prefetchDone = false;
+  resetEta();
+""",
+    r"""  const bar = document.getElementById("progress-bar");
+  const info = document.getElementById("progress-info");
+  const detail = document.getElementById("progress-detail");
+  if (bar) bar.style.width = "0%";
+  if (detail) detail.textContent = "0%";
+  if (info) {
+    info.textContent = message === STARTING_MESSAGE ? startingText() : message;
+    info.style.color = "#ececec";
+    info.classList.remove("is-notice");
+  }
+  noticeSince = 0;
+  prefetchDone = false;
+  resetEta();
+""",
+    'gui/js/main.js: localized Starting placeholder, Preparing event',
+)
+patch(
+    ROOT / 'src/gui/js/main.js',
+    r"""
+    const oneWorld = isOneWorldEnabled();
+    const oneWorldBBox = selectedBBox;
+    // The overlap dialog leaves the page live, so the body, format or area may have changed under it.
+    if (oneWorld && (!(await prepareOneWorldRun(held || prewarm)) || !isOneWorldEnabled() || selectedBBox !== oneWorldBBox)) {
+      const info = document.getElementById('progress-info');
+      if (info && info.textContent === STARTING_MESSAGE) info.textContent = "";
+      return;
+    }
+    lastRunOneWorld = oneWorld;
+    lastRunPrewarm = prewarm;
+    const place = oneWorld && !prewarm && document.getElementById('advanced-meld-features-toggle').checked
+      ? placeForRun(searchedPlace, selectedBBox) : '';
+""",
+    r"""
+    const oneWorld = isOneWorldEnabled();
+    const oneWorldBBox = selectedBBox;
+    // The overlap dialog leaves the page live, so the body, format or area may have changed under it.
+    if (oneWorld && (!(await prepareOneWorldRun(held || prewarm)) || !isOneWorldEnabled() || selectedBBox !== oneWorldBBox)) {
+      const info = document.getElementById('progress-info');
+      if (info && isStartingText(info.textContent)) info.textContent = "";
+      return;
+    }
+    lastRunOneWorld = oneWorld;
+    lastRunPrewarm = prewarm;
+    const place = oneWorld && !prewarm && document.getElementById('advanced-meld-features-toggle').checked
+      ? placeForRun(searchedPlace, selectedBBox) : '';
+""",
+    'gui/js/main.js: localized Starting placeholder, Preparing event',
+)
+patch(
+    ROOT / 'src/gui/js/main.js',
+    r"""    // progress message releases it instead.
+    if (!started) {
+      // Some abort paths say why (handleWorldSelectionError writes here); the
+      // rest would leave our placeholder claiming a run that never began, so
+      // clear it only if nothing else has taken the line since.
+      const info = document.getElementById('progress-info');
+      if (info && info.textContent === STARTING_MESSAGE) info.textContent = "";
+      setGenerationButtonEnabled(true);
+      window.arnisPreview3D?.setGenerationRunning(false);
+    }
+    refreshPrecomputeButton();
+  }
+  return started;
+""",
+    r"""    // progress message releases it instead.
+    if (!started) {
+      // Some abort paths say why (handleWorldSelectionError writes here); the
+      // rest would leave our placeholder claiming a run that never began, so
+      // clear it only if nothing else has taken the line since.
+      const info = document.getElementById('progress-info');
+      if (info && isStartingText(info.textContent)) info.textContent = "";
+      setGenerationButtonEnabled(true);
+      window.arnisPreview3D?.setGenerationRunning(false);
+    }
+    refreshPrecomputeButton();
+  }
+  return started;
+""",
+    'gui/js/main.js: localized Starting placeholder, Preparing event',
+)
+# ---- 17. gui/js/meld-features.js: Preparing world stage label ----
+patch(
+    ROOT / 'src/gui/js/meld-features.js',
+    r"""// the language has a string for them, and leave the raw line alone otherwise.
+function localizedStage(message) {
+  const L = window.localization;
+  if (!L) return null;
+  const say = (key, vars) => (L[key] ? t(key, message, vars) : null);
+  const stages = [
+    [/^Downloading data from source (\d+)\/(\d+) \(([^)]+)\)\.\.\.$/, 'progress_msg_source', (m) => ({ i: m[1], n: m[2], host: m[3] })],
+    [/^Downloading data\.\.\.$/, 'progress_msg_downloading'],
+    [/^Checking OSM data sources\.\.\.$/, 'progress_msg_checking'],
+    [/^Loading data from file\.\.\.$/, 'progress_msg_loading_file'],
+    [/^Reading the \.pbf extract\.\.\.$/, 'progress_msg_pbf'],
+    [/^Processing elevation\.\.\.$/, 'progress_msg_elevation'],
+""",
+    r"""// the language has a string for them, and leave the raw line alone otherwise.
+function localizedStage(message) {
+  const L = window.localization;
+  if (!L) return null;
+  const say = (key, vars) => (L[key] ? t(key, message, vars) : null);
+  const stages = [
+    [/^Preparing world\.\.\.$/, 'progress_msg_preparing'],
+    [/^Downloading data from source (\d+)\/(\d+) \(([^)]+)\)\.\.\.$/, 'progress_msg_source', (m) => ({ i: m[1], n: m[2], host: m[3] })],
+    [/^Downloading data\.\.\.$/, 'progress_msg_downloading'],
+    [/^Checking OSM data sources\.\.\.$/, 'progress_msg_checking'],
+    [/^Loading data from file\.\.\.$/, 'progress_msg_loading_file'],
+    [/^Reading the \.pbf extract\.\.\.$/, 'progress_msg_pbf'],
+    [/^Processing elevation\.\.\.$/, 'progress_msg_elevation'],
+""",
+    'gui/js/meld-features.js: Preparing world stage label',
+)
+# ---- 17. gui/locales/zh-CN.json: preparing/starting strings ----
+patch(
+    ROOT / 'src/gui/locales/zh-CN.json',
+    r"""  "progress_phase_stopped": "已停止",
+  "progress_elapsed": "已用 {time}",
+  "progress_remaining": "剩余约 {time}",
+  "progress_step_source": "数据源 {i}/{n} · {host}",
+  "progress_step_cells": "单元格 {done}/{total}",
+  "progress_step_fine": "步骤 {done}/{total}",
+  "progress_msg_downloading": "正在下载地图数据…",
+  "progress_msg_source": "正在从数据源 {i}/{n} 下载地图…",
+  "progress_msg_checking": "正在检测可用数据源…",
+  "progress_msg_loading_file": "正在读取本地数据…",
+  "progress_msg_pbf": "正在读取 .pbf 数据…",
+  "progress_msg_elevation": "正在处理高程数据…",
+  "progress_msg_terrain": "正在处理地形…",
+""",
+    r"""  "progress_phase_stopped": "已停止",
+  "progress_elapsed": "已用 {time}",
+  "progress_remaining": "剩余约 {time}",
+  "progress_step_source": "数据源 {i}/{n} · {host}",
+  "progress_step_cells": "单元格 {done}/{total}",
+  "progress_step_fine": "步骤 {done}/{total}",
+  "progress_msg_preparing": "正在准备世界…",
+  "progress_msg_downloading": "正在下载地图数据…",
+  "progress_msg_starting": "正在准备…",
+  "progress_msg_source": "正在从数据源 {i}/{n} 下载地图…",
+  "progress_msg_checking": "正在检测可用数据源…",
+  "progress_msg_loading_file": "正在读取本地数据…",
+  "progress_msg_pbf": "正在读取 .pbf 数据…",
+  "progress_msg_elevation": "正在处理高程数据…",
+  "progress_msg_terrain": "正在处理地形…",
+""",
+    'gui/locales/zh-CN.json: preparing/starting strings',
+)
+# ---- 17. gui/locales/en-US.json: preparing/starting strings ----
+patch(
+    ROOT / 'src/gui/locales/en-US.json',
+    r"""  "progress_phase_stopped": "Stopped",
+  "progress_elapsed": "Elapsed {time}",
+  "progress_remaining": "About {time} left",
+  "progress_step_source": "Source {i}/{n} · {host}",
+  "progress_step_cells": "Cells {done}/{total}",
+  "progress_step_fine": "Step {done}/{total}",
+  "progress_msg_downloading": "Downloading map data…",
+  "progress_msg_source": "Downloading from source {i}/{n}…",
+  "progress_msg_checking": "Checking available OSM sources…",
+  "progress_msg_loading_file": "Loading local data…",
+  "progress_msg_pbf": "Reading the .pbf extract…",
+  "progress_msg_elevation": "Processing elevation…",
+  "progress_msg_terrain": "Processing terrain…",
+""",
+    r"""  "progress_phase_stopped": "Stopped",
+  "progress_elapsed": "Elapsed {time}",
+  "progress_remaining": "About {time} left",
+  "progress_step_source": "Source {i}/{n} · {host}",
+  "progress_step_cells": "Cells {done}/{total}",
+  "progress_step_fine": "Step {done}/{total}",
+  "progress_msg_preparing": "Preparing the world…",
+  "progress_msg_downloading": "Downloading map data…",
+  "progress_msg_starting": "Starting…",
+  "progress_msg_source": "Downloading from source {i}/{n}…",
+  "progress_msg_checking": "Checking available OSM sources…",
+  "progress_msg_loading_file": "Loading local data…",
+  "progress_msg_pbf": "Reading the .pbf extract…",
+  "progress_msg_elevation": "Processing elevation…",
+  "progress_msg_terrain": "Processing terrain…",
+""",
+    'gui/locales/en-US.json: preparing/starting strings',
+)
+# ---- 17. gui.rs: first progress event at worker start, skip reverse geocode on Android, run log ----
+patch(
+    ROOT / 'src/gui.rs',
+    r"""
+/// Whether a run names and places its output. A prewarm writes none, so it asks Nominatim for
+/// no Bedrock place name and creates no Luanti worlds folder.
+fn names_output(prewarm: bool) -> bool {
+    !prewarm
+}
+
+/// Whether the window's format string is Java, whose new world the frontend made itself.
+fn java_format(world_format: &str) -> bool {
+    world_format != "bedrock" && world_format != "hytale" && !world_format.starts_with("luanti")
+}
+
+""",
+    r"""
+/// Whether a run names and places its output. A prewarm writes none, so it asks Nominatim for
+/// no Bedrock place name and creates no Luanti worlds folder.
+fn names_output(prewarm: bool) -> bool {
+    !prewarm
+}
+
+/// A line in the Android run log (`arnis-boot.log` in the app's external files):
+/// the start path has no console, so a run that stops before its first progress
+/// event has to say how far it got somewhere the user can send.
+#[cfg(target_os = "android")]
+fn trace(stage: &str) {
+    crate::android_paths::note(&format!("gen: {stage}"));
+}
+
+#[cfg(not(target_os = "android"))]
+fn trace(_stage: &str) {}
+
+/// Whether the window's format string is Java, whose new world the frontend made itself.
+fn java_format(world_format: &str) -> bool {
+    world_format != "bedrock" && world_format != "hytale" && !world_format.starts_with("luanti")
+}
+
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""
+    // Calculate center coordinates of bbox
+    let center_lat = (bbox.min().lat() + bbox.max().lat()) / 2.0;
+    let center_lon = (bbox.min().lng() + bbox.max().lng()) / 2.0;
+
+    // Nominatim would reverse-geocode lunar coordinates into a terrestrial place.
+    let area_name = if !body.is_earth() {
+        body.display_name().to_string()
+    } else {
+        match retrieve_data::fetch_area_name(center_lat, center_lon) {
+            Ok(Some(name)) => name,
+            _ => return world_path, // Keep original name if no area name found
+""",
+    r"""
+    // Calculate center coordinates of bbox
+    let center_lat = (bbox.min().lat() + bbox.max().lat()) / 2.0;
+    let center_lon = (bbox.min().lng() + bbox.max().lng()) / 2.0;
+
+    // Nominatim would reverse-geocode lunar coordinates into a terrestrial place.
+    // On a phone the reverse geocode ran before the first progress event and a
+    // slow or blocked geocoder held the window at "Starting..." with nothing
+    // moving. The place name is decoration; a phone build keeps the plain name.
+    if cfg!(target_os = "android") {
+        let _ = (center_lat, center_lon);
+        return world_path;
+    }
+    let area_name = if !body.is_earth() {
+        body.display_name().to_string()
+    } else {
+        match retrieve_data::fetch_area_name(center_lat, center_lon) {
+            Ok(Some(name)) => name,
+            _ => return world_path, // Keep original name if no area name found
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""    flags: Vec<String>,
+    selection_shapes: Option<Vec<Vec<(f64, f64)>>>,
+) -> Result<(), String> {
+    use progress::emit_gui_error;
+    use LLBBox;
+    let is_new_world = owns_selected_world(is_new_world, one_world, &flags);
+
+    // Shapes replace the rectangle; the status line holds 35 characters, so details go to the log.
+    let shapes = match selection_shapes.filter(|rings| !rings.is_empty()) {
+        Some(rings) => match LLShapes::new(rings.into_iter().map(|ring| vec![ring]).collect()) {
+            Ok(shapes) => Some(shapes),
+            Err(e) => {
+""",
+    r"""    flags: Vec<String>,
+    selection_shapes: Option<Vec<Vec<(f64, f64)>>>,
+) -> Result<(), String> {
+    use progress::emit_gui_error;
+    use LLBBox;
+    let is_new_world = owns_selected_world(is_new_world, one_world, &flags);
+    trace(&format!(
+        "command bbox={bbox_text} format={world_format} new={is_new_world} one_world={one_world}"
+    ));
+
+    // Shapes replace the rectangle; the status line holds 35 characters, so details go to the log.
+    let shapes = match selection_shapes.filter(|rings| !rings.is_empty()) {
+        Some(rings) => match LLShapes::new(rings.into_iter().map(|ring| vec![ring]).collect()) {
+            Ok(shapes) => Some(shapes),
+            Err(e) => {
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""        let _generation_slot = generation_slot;
+        // Declared after the slot, so it is reset before the next run can set its own.
+        let _run_net = run_net;
+        let _presence = presence;
+        let run_pool = pool.clone();
+        let work = move || -> Result<(), String> {
+            // Declared first, so it is removed last: after the lock and the cleanup guard.
+            let scratch = match extra.prewarm.then(prewarm_scratch).transpose() {
+                Ok(scratch) => scratch,
+                Err(e) => {
+                    emit_gui_error(&e);
+                    return Err(e);
+""",
+    r"""        let _generation_slot = generation_slot;
+        // Declared after the slot, so it is reset before the next run can set its own.
+        let _run_net = run_net;
+        let _presence = presence;
+        let run_pool = pool.clone();
+        let work = move || -> Result<(), String> {
+            // Say the worker is alive before the long local steps (world folder,
+            // session lock, disk probe): the window shows "Starting..." from the
+            // click until the first event, and the start path used to be silent
+            // all the way there.
+            emit_gui_progress_update(progress::MESSAGE_ONLY, "Preparing world...");
+            trace("worker begin");
+            // Declared first, so it is removed last: after the lock and the cleanup guard.
+            let scratch = match extra.prewarm.then(prewarm_scratch).transpose() {
+                Ok(scratch) => scratch,
+                Err(e) => {
+                    emit_gui_error(&e);
+                    return Err(e);
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""                        }
+                    }
+                } else {
+                    None
+                };
+
+            // Parse the bounding box from the text with proper error handling
+            let mut bbox = match LLBBox::from_str(&bbox_text) {
+                Ok(bbox) => bbox,
+                Err(e) => {
+                    let error_msg = format!("Failed to parse bounding box: {e}");
+                    eprintln!("{error_msg}");
+""",
+    r"""                        }
+                    }
+                } else {
+                    None
+                };
+
+            trace("session lock held");
+            // Parse the bounding box from the text with proper error handling
+            let mut bbox = match LLBBox::from_str(&bbox_text) {
+                Ok(bbox) => bbox,
+                Err(e) => {
+                    let error_msg = format!("Failed to parse bounding box: {e}");
+                    eprintln!("{error_msg}");
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""                    );
+                }
+                emit_gui_error(e.short());
+                return Err(e.detail);
+            }
+
+            // Determine output path and level name based on format
+            let (generation_path, level_name) = match world_format {
+                _ if !names_output(args.prewarm) => (world_path.clone(), None),
+                WorldFormat::JavaAnvil => {
+                    // Java: use the selected world path, add localized name if new
+                    let updated_path = if is_new_world {
+""",
+    r"""                    );
+                }
+                emit_gui_error(e.short());
+                return Err(e.detail);
+            }
+
+            trace("size check passed");
+            // Determine output path and level name based on format
+            let (generation_path, level_name) = match world_format {
+                _ if !names_output(args.prewarm) => (world_path.clone(), None),
+                WorldFormat::JavaAnvil => {
+                    // Java: use the selected world path, add localized name if new
+                    let updated_path = if is_new_world {
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""                        path.display().to_string().bright_white().bold()
+                    );
+                    (path, Some(world_name))
+                }
+            };
+
+            // Create generation options. Spawn point and facade job are set below.
+            let mut generation_options = GenerationOptions {
+                path: generation_path.clone(),
+                format: world_format,
+                level_name,
+                spawn_point: None,
+""",
+    r"""                        path.display().to_string().bright_white().bold()
+                    );
+                    (path, Some(world_name))
+                }
+            };
+
+            trace("world path settled");
+            // Create generation options. Spawn point and facade job are set below.
+            let mut generation_options = GenerationOptions {
+                path: generation_path.clone(),
+                format: world_format,
+                level_name,
+                spawn_point: None,
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""                        &mut xzbbox,
+                        &mut ground,
+                    )
+                    .map_err(|e| format!("Rotation failed: {e}"))?;
+                }
+
+                if let Err(e) = data_processing::generate_world_with_options(
+                    parsed_elements,
+                    xzbbox,
+                    bbox,
+                    ground,
+                    &args,
+""",
+    r"""                        &mut xzbbox,
+                        &mut ground,
+                    )
+                    .map_err(|e| format!("Rotation failed: {e}"))?;
+                }
+
+                trace("world build begin");
+                if let Err(e) = data_processing::generate_world_with_options(
+                    parsed_elements,
+                    xzbbox,
+                    bbox,
+                    ground,
+                    &args,
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""                    // The error as its text, which is all that is read of it, so it can cross threads.
+                    let fetch_result = fetch_result.map_err(|e| e.to_string());
+                    (fetch_result, overture_data, ground_handle.join().ok())
+                })
+            };
+            let (fetch_result, overture_data, ground) = off_worker(fetch_all);
+
+            offline_complete()?;
+            let Some(ground) = ground else {
+                let error_msg = "Terrain fetch failed unexpectedly".to_string();
+                eprintln!("{error_msg}");
+                emit_gui_error(&error_msg);
+""",
+    r"""                    // The error as its text, which is all that is read of it, so it can cross threads.
+                    let fetch_result = fetch_result.map_err(|e| e.to_string());
+                    (fetch_result, overture_data, ground_handle.join().ok())
+                })
+            };
+            let (fetch_result, overture_data, ground) = off_worker(fetch_all);
+            trace(&format!(
+                "fetch finished ok={} ground={}",
+                fetch_result.is_ok(),
+                ground.is_some()
+            ));
+            if let Err(e) = &fetch_result {
+                let text: String = e.to_string().chars().take(240).collect();
+                trace(&format!("fetch error: {text}"));
+            }
+
+            offline_complete()?;
+            let Some(ground) = ground else {
+                let error_msg = "Terrain fetch failed unexpectedly".to_string();
+                eprintln!("{error_msg}");
+                emit_gui_error(&error_msg);
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""                            &mut xzbbox,
+                            &mut ground,
+                        )
+                        .map_err(|e| format!("Rotation failed: {e}"))?;
+                    }
+
+                    if let Err(e) = data_processing::generate_world_with_options(
+                        parsed_elements,
+                        xzbbox,
+                        bbox,
+                        ground,
+                        &args,
+""",
+    r"""                            &mut xzbbox,
+                            &mut ground,
+                        )
+                        .map_err(|e| format!("Rotation failed: {e}"))?;
+                    }
+
+                    trace("world build begin");
+                    if let Err(e) = data_processing::generate_world_with_options(
+                        parsed_elements,
+                        xzbbox,
+                        bbox,
+                        ground,
+                        &args,
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""                    if let Some(g) = cleanup_guard.as_mut() {
+                        g.disarm();
+                    }
+                    // Explicitly release session lock before showing Done message
+                    // so Minecraft can open the world immediately
+                    drop(_session_lock);
+                    emit_gui_progress_update(100.0, "Done! World generation completed.");
+                    println!("{}", "Done! World generation completed.".green().bold());
+
+                    Ok(())
+                }
+                Err(e) => {
+""",
+    r"""                    if let Some(g) = cleanup_guard.as_mut() {
+                        g.disarm();
+                    }
+                    // Explicitly release session lock before showing Done message
+                    // so Minecraft can open the world immediately
+                    drop(_session_lock);
+                    trace("world build done");
+                    emit_gui_progress_update(100.0, "Done! World generation completed.");
+                    println!("{}", "Done! World generation completed.".green().bold());
+
+                    Ok(())
+                }
+                Err(e) => {
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+patch(
+    ROOT / 'src/gui.rs',
+    r"""        };
+        let blocking = move || match pool {
+            Some(pool) => pool.install(work),
+            None => work(),
+        };
+        if let Err(e) = tokio::task::spawn_blocking(blocking).await {
+            let error_msg = format!("Error in blocking task: {e}");
+            eprintln!("{error_msg}");
+            emit_gui_error(&error_msg);
+            // Session lock will be automatically released when the task fails
+        }
+    });
+""",
+    r"""        };
+        let blocking = move || match pool {
+            Some(pool) => pool.install(work),
+            None => work(),
+        };
+        if let Err(e) = tokio::task::spawn_blocking(blocking).await {
+            trace(&format!("worker failed: {e}"));
+            let error_msg = format!("Error in blocking task: {e}");
+            eprintln!("{error_msg}");
+            emit_gui_error(&error_msg);
+            // Session lock will be automatically released when the task fails
+        }
+    });
+""",
+    'gui.rs: first progress event at worker start, skip reverse geocode on Android, run log',
+)
+# ---- 17. retrieve_data.rs: bounded reverse geocode request ----
+patch(
+    ROOT / 'src/retrieve_data.rs',
+    r"""pub fn fetch_area_name(lat: f64, lon: f64) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    // A name is optional, so offline it is simply absent rather than a miss.
+    if crate::net::offline() {
+        return Ok(None);
+    }
+    let client = Client::builder()
+        .timeout(Duration::from_secs(20))
+        .user_agent(OSM_USER_AGENT)
+        .build()?;
+
+    let url = format!("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&addressdetails=1");
+
+    let resp = client.get(&url).send()?;
+""",
+    r"""pub fn fetch_area_name(lat: f64, lon: f64) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    // A name is optional, so offline it is simply absent rather than a miss.
+    if crate::net::offline() {
+        return Ok(None);
+    }
+    let client = Client::builder()
+        // A name is decoration: a host that does not answer must not hold the
+        // caller (the window's start path waits on this) for long.
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(6))
+        .user_agent(OSM_USER_AGENT)
+        .build()?;
+
+    let url = format!("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat}&lon={lon}&addressdetails=1");
+
+    let resp = client.get(&url).send()?;
+""",
+    'retrieve_data.rs: bounded reverse geocode request',
+)
+
+
 summary()
