@@ -53,7 +53,8 @@ Actions → **Build Arnis Android APK** → Run workflow：
 | 更新检查会指向桌面版发布页 | Android 返回明确错误（前端只记日志） |
 | Discord RPC 在沙箱里连不上 | `gui_discord_available()` 返回 false，设置项隐藏 |
 | Live 模式要跑 Java 服务端 | `gui_live_start` 直接说明 Android 没有 JVM |
-| Arnis 自家 Overpass 会对某些网络 403/429 | Android 的 `overpass_urls()` 在它后面追加公共镜像（`overpass-api.de`、`overpass.kumi.systems`、`overpass.private.coffee`、`overpass.openstreetmap.fr`、`overpass.osm.ch`、`maps.mail.ru`）；每次生成先用小查询并行探测，能应答的排前面，全部不通直接报错，不再逐台等 360 秒超时 |
+| Arnis 自家 Overpass 会对某些网络 403/429 | Android 的 `overpass_urls()` 在它后面追加公共镜像（`overpass.openstreetmap.fr`、`overpass.private.coffee`、`maps.mail.ru`、`overpass.kumi.systems`、`overpass-api.de`，按国内直连实测顺序排）；每次生成先用小查询并行探测，能应答的排前面；探测一个都不应答时不再直接报错，而是按列表逐个尝试（每台 45 秒），只有所有主机都没送回任何响应体才报「无法连接 OSM 数据源」。瑞士区域镜像 `overpass.osm.ch` 已移除：它只含瑞士数据，探测却会以 HTTP 200 空数组应答，排到第一位时会让国内生成出只有地形的空世界。「真实查询成功但要素为 0」仍按原逻辑接受（该区域确实没映射） |
+| Android 上从 Rust 发起的 HTTPS 全部失败（证书校验） | reqwest 的 rustls 后端默认走 `rustls-platform-verifier`，它在 Android 上要调用 JVM 类 `org.rustls.platformverifier.CertificateVerifier`（属于单独的 Gradle 组件，本项目没打包），所以手机上的 Overpass 探测一个镜像都答不上来、生成报「无法连接 OSM 数据源」，而 WebView 里的高德瓦片正常。现新增 `src/android_tls.rs`，把 Mozilla 根证书（`src/android-roots.pem`，114 张）随包打进 `.so`，所有 `reqwest` 客户端构造统一经 `crate::android_tls::blocking_builder()`，Android 上调用 `tls_certs_only()` 让 rustls-webpki 在进程内校验；桌面端该包装是恒等函数 |
 | 缓存/临时目录 | `user_cache_dir()`、Bedrock staging 在 `dirs::cache_dir()` 为空时回退到 App 自己的 cache |
 | 资源加载 | 编译期把 `frontendDist` 嵌入 `.so`，另外把同一份文件复制进 `assets/` 作第二条路 |
 | 没有 logcat 也能查 | 启动步骤和 panic 写进 `arnis-boot.log` |

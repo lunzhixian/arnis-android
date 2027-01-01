@@ -4965,5 +4965,183 @@ patch(
     'retrieve_data.rs: drop the Switzerland-only Overpass mirror',
 )
 
+# ---- 19. HTTPS on Android: verify against roots embedded in the APK ----
+# reqwest's rustls backend verifies through rustls-platform-verifier. On
+# Android that verifier calls the JVM class
+# org.rustls.platformverifier.CertificateVerifier, which only exists when the
+# app ships the Kotlin component from the crate's Gradle setup (the
+# rustls-platform-verifier-android artifact). This project has no such
+# component, so on a phone every HTTPS request from Rust failed at the
+# certificate step while the WebView's tiles loaded fine: the Overpass probe
+# then had no answer from any mirror and the run stopped at "No OSM data
+# source could be reached". Route every reqwest builder through
+# src/android_tls.rs, which passes the Mozilla roots embedded in the APK to
+# tls_certs_only() and lets rustls-webpki verify inside the process. On the
+# desktop the wrapper is the identity.
+shutil.copyfile(TEMPLATES / "android_tls.rs", SRC / "android_tls.rs")
+shutil.copyfile(TEMPLATES / "android-roots.pem", SRC / "android-roots.pem")
+applied.append("src/android_tls.rs: embedded root store for HTTPS on Android")
+
+lib_text = read(lib_rs)
+module_anchor = 'mod args;\n#[cfg(target_os = "android")]\nmod android_paths;\n'
+if module_anchor not in lib_text:
+    raise SystemExit("[FAIL] src/lib.rs has no module list to extend")
+write(lib_rs, lib_text.replace(module_anchor, module_anchor + "mod android_tls;\n", 1))
+applied.append("src/lib.rs: declare the TLS helper module")
+
+tls_files = 0
+for path in sorted(SRC.rglob("*.rs")):
+    text = read(path)
+    before = text
+    text = text.replace(
+        "reqwest::blocking::Client::builder()",
+        "crate::android_tls::blocking_builder(reqwest::blocking::Client::builder())",
+    )
+    text = re.sub(
+        r"(?<![\w:])ClientBuilder::new\(\)",
+        "crate::android_tls::blocking_builder(ClientBuilder::new())",
+        text,
+    )
+    text = re.sub(
+        r"(?<![\w:])Client::builder\(\)",
+        "crate::android_tls::blocking_builder(Client::builder())",
+        text,
+    )
+    if text != before:
+        write(path, text)
+        tls_files += 1
+if tls_files == 0:
+    raise SystemExit("[FAIL] no reqwest client builders were found to wrap")
+applied.append(f"src: {tls_files} files build HTTPS clients with the embedded roots")
+
+# ---- 20. the probe is a hint, not a gate ----
+# A probe that fails on a slow link must not end the run: the real query is
+# longer but just as able to get through. Raise the probe budget, log which
+# mirrors answered into the boot log, and when none did, still try every
+# mirror in order with a shorter per-source timeout. Only when no host ever
+# delivered a body does the run end with the localized "no source" error.
+patch(
+    retrieve,
+    """                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(12))
+                .user_agent(OSM_USER_AGENT)""",
+    """                .connect_timeout(Duration::from_secs(8))
+                .timeout(Duration::from_secs(25))
+                .user_agent(OSM_USER_AGENT)""",
+    "retrieve_data.rs: a longer probe budget for slow mobile links",
+)
+
+patch(
+    retrieve,
+    """    // Probe first on Android: the instances that answer go first, the rest stay
+    // behind them as a last resort so nothing that might work is dropped.
+    #[cfg(target_os = "android")]
+    {
+        emit_gui_progress_update(
+            crate::progress::MESSAGE_ONLY,
+            "Checking OSM data sources...",
+        );
+        let answered = probe_overpass_urls(&arnis_api_servers);
+        // Not one instance answered a few-node query: the long query cannot
+        // succeed either, and trying each for its full timeout is the
+        // "stuck at 1%" this probe exists to avoid.
+        if answered.is_empty() {
+            let msg = "No OSM data source could be reached. Check the network and try again.";
+            crate::progress::emit_gui_error(msg);
+            return Err(msg.into());
+        }
+        let mut rest = arnis_api_servers.clone();
+        rest.retain(|u| !answered.contains(u));
+        arnis_api_servers = answered;
+        arnis_api_servers.extend(rest);
+    }
+""",
+    """    // Probe first on Android: the instances that answer go first, the rest stay
+    // behind them as a last resort so nothing that might work is dropped.
+    #[cfg(target_os = "android")]
+    let mut probe_failed = false;
+    #[cfg(target_os = "android")]
+    {
+        emit_gui_progress_update(
+            crate::progress::MESSAGE_ONLY,
+            "Checking OSM data sources...",
+        );
+        let answered = probe_overpass_urls(&arnis_api_servers);
+        let answered_hosts: Vec<String> = answered.iter().map(|u| url_host(u)).collect();
+        crate::android_paths::note(&format!(
+            "probe: {}/{} answered [{}]",
+            answered.len(),
+            arnis_api_servers.len(),
+            answered_hosts.join(", ")
+        ));
+        if answered.is_empty() {
+            // A slow link can lose the short probe and still carry the real
+            // query, so the list stays and every mirror gets its turn below
+            // with a shorter per-source timeout.
+            probe_failed = true;
+            crate::android_paths::note("probe: none answered, trying the mirrors in order");
+        } else {
+            let mut rest = arnis_api_servers.clone();
+            rest.retain(|u| !answered.contains(u));
+            arnis_api_servers = answered;
+            arnis_api_servers.extend(rest);
+        }
+    }
+""",
+    "retrieve_data.rs: a failed probe no longer ends the run",
+)
+
+patch(
+    retrieve,
+    """                #[cfg(target_os = "android")]
+                let timeout_secs = 90;
+""",
+    """                #[cfg(target_os = "android")]
+                let timeout_secs = if probe_failed { 45 } else { 90 };
+""",
+    "retrieve_data.rs: shorter per-source timeout after a failed probe",
+)
+
+patch(
+    retrieve,
+    """            return Err(last_error.unwrap_or_else(|| "All servers failed".into()));
+""",
+    """            if answered == 0 {
+                let msg =
+                    "No OSM data source could be reached. Check the network and try again.";
+                crate::progress::emit_gui_error(msg);
+                return Err(msg.into());
+            }
+            return Err(last_error.unwrap_or_else(|| "All servers failed".into()));
+""",
+    "retrieve_data.rs: the localized no-source error when no host answered at all",
+)
+
+# ---- 21. mirror order: the instances that answer from China first ----
+# Only matters when the probe could not rank them (and for the desktop CLI,
+# which asks them in list order). overpass-api.de is the one that times out
+# from Chinese networks; openstreetmap.fr, private.coffee and maps.mail.ru
+# answered in 1-9 s there.
+patch(
+    retrieve,
+    """const MIRROR_OVERPASS_URLS: &[&str] = &[
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+""",
+    """const MIRROR_OVERPASS_URLS: &[&str] = &[
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
+];
+""",
+    "retrieve_data.rs: mirrors that answer from China first",
+)
+
 
 summary()
