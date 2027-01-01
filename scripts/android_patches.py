@@ -4199,4 +4199,61 @@ patch(
 )
 
 
+# ---- 16. gui/css/styles.css + gui/css/map-controls.css: map-first search box under the footer pill ----
+patch(
+    ROOT / "src/gui/css/styles.css",
+    r"""body.map-first .footer a {
+  color: #ececec;
+}
+""",
+    r"""body.map-first .footer a {
+  color: #ececec;
+}
+
+/* The pill sits at the bottom centre, over the map iframe, and the map-first
+   search box fills the bottom left of that iframe. Once the window is narrower
+   than 1020 px the centred pill reaches the search box, so a tap on the field
+   lands on the copyright link and the field never takes focus. Phones and short
+   windows hide the pill; the search field has to stay reachable. */
+@media (max-width: 1020px), (max-height: 520px) {
+  body.map-first .footer {
+    display: none;
+  }
+}
+""",
+    "gui/css/styles.css: hide the footer pill where it covers the map-first search box",
+)
+
+patch(
+    ROOT / "src/gui/css/map-controls.css",
+    r""".map-first .bbox-hint-overlay,
+.map-first .rotation-toast {
+  bottom: 44px;
+}
+""",
+    r""".map-first .bbox-hint-overlay,
+.map-first .rotation-toast {
+  bottom: 44px;
+}
+
+/* On a phone the map-first field spans the map instead of keeping its fixed
+   340 px, which is wider than the narrow iframe and clips the search button. */
+@media (max-width: 640px) {
+  .map-first #search-container {
+    left: 8px;
+    right: 8px;
+  }
+
+  .map-first #city-search {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+}
+""",
+    "gui/css/map-controls.css: map-first search box fits a phone-width map",
+)
+
+
+
 summary()
