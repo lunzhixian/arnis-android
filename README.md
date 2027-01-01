@@ -83,7 +83,10 @@ Actions → **Build Arnis Android APK** → Run workflow：
 - **Java 存档手机上的 Minecraft 打不开**：Android 版 Minecraft 是 Bedrock。Java 存档只能当作“导出格式”，生成后自己拷到电脑。
 - **Live 模式不可用**：需要 Java 运行时，Android 没有。
 - **不能弹文件夹选择器**：设置里直接填路径（默认值已经是可写目录）。
-- **数据源在海外**：底图默认换成高德，OSM 瓦片链仍作为后备；生成用的 OSM 数据（瓦片归档 / Overpass）和 Overture / 高程 / WorldCover 走海外服务，网络受限时会在检查数据源后报错，换网络或代理后重试。
+- **数据源在海外**：底图默认高德（国内直连可用，实测约 0.1 秒）；生成用的 OSM 数据走 Overpass 镜像（国内可用的有 `openstreetmap.fr`、`maps.mail.ru`、`private.coffee` 等，探活后自动排在前面），Overture / 高程 / WorldCover 走海外 S3（国内实测 1–2 秒可下）；网络受限时会在检查数据源后报错，换网络或代理后重试。
+- **瓦片归档索引国内不可达**：`tiles.arnisproject.com` 返回 403，应用会等 12 秒超时后改走 Overpass，每次生成多等约 12 秒，属正常回退。
+- **地图搜索与 OSM 主题底图国内不可用**：搜索框查 `nominatim.openstreetmap.org`、OSM 主题拉 `tile.openstreetmap.org`，国内直连均超时（连续三次实测 8 秒无响应）；用默认高德底图拖拽选区或手动填坐标即可。
+- **不再包含瑞士区域镜像**：`overpass.osm.ch` 只有瑞士数据，探活却会应答并把零结果当成功，曾被排在第一位导致国内生成出没有建筑和道路的空世界，现已从镜像列表移除。
 - **手机性能有限**：真实世界生成很吃内存和 CPU，选区要小、别开满所有细节。
 - 只有 arm64-v8a；debug 签名。
 

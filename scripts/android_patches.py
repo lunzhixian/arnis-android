@@ -4936,5 +4936,34 @@ patch(
     'retrieve_data.rs: bounded reverse geocode request',
 )
 
+# ---- 18. retrieve_data.rs: no Switzerland-only mirror in the probe ----
+# overpass.osm.ch holds only data for Switzerland: the start probe asks it
+# `node(1);out;`, gets HTTP 200 with an empty elements list, and on a network
+# where it answers fastest it lands first in the probe ordering. The long query
+# then returns zero elements, which the download path accepts as "this area has
+# nothing mapped", so a run outside Switzerland produced a world with no OSM
+# buildings or roads at all. The remaining mirrors are all full-planet.
+patch(
+    ROOT / 'src/retrieve_data.rs',
+    r"""const MIRROR_OVERPASS_URLS: &[&str] = &[
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://overpass.osm.ch/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+""",
+    r"""const MIRROR_OVERPASS_URLS: &[&str] = &[
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+];
+""",
+    'retrieve_data.rs: drop the Switzerland-only Overpass mirror',
+)
+
 
 summary()
